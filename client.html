@@ -1,0 +1,123 @@
+<!-- public/index.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Temporal Guardians</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        #video {
+            width: 100%;
+            max-width: 400px;
+            display: none;
+        }
+        #objectCheckButton {
+            display: none;
+        }
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <h1>Temporal Guardians</h1>
+    <div id="playerInfo"></div>
+    <div id="storyline"></div>
+    <div id="objectiveDisplay"></div>
+    <button id="objectCheckButton">Check for Object</button>
+    <video id="video" playsinline></video>
+    <div id="result"></div>
+    <div id="scoreboard"></div>
+
+    <script>
+        const socket = io();
+        let model, video;
+
+        socket.on('connect', () => {
+            console.log('Connected to server');
+            socket.emit('join');
+        });
+
+        socket.on('waitingForPlayers', () => {
+            document.getElementById('storyline').textContent = "Waiting for more players to join...";
+        });
+
+        socket.on('missionStart', (missionData) => {
+            document.getElementById('storyline').textContent = missionData.storyline;
+            updatePlayerInfo(missionData.players);
+            updateObjectiveDisplay(missionData.players[socket.id].object);
+        });
+
+        socket.on('playerUpdate', (players) => {
+            updatePlayerInfo(players);
+            updateObjectiveDisplay(players[socket.id].object);
+        });
+
+        socket.on('missionComplete', (players) => {
+            document.getElementById('result').textContent = "Mission Complete!";
+            updatePlayerInfo(players);
+            document.getElementById('objectCheckButton').style.display = 'none';
+        });
+
+        function updatePlayerInfo(players) {
+            const playerInfo = document.getElementById('playerInfo');
+            const scoreboard = document.getElementById('scoreboard');
+            playerInfo.textContent = `You are Player ${socket.id}`;
+            scoreboard.innerHTML = "Scoreboard:<br>" + Object.entries(players)
+                .map(([id, data]) => `Player ${id}: ${data.score} points`)
+                .join('<br>');
+        }
+
+        function updateObjectiveDisplay(objective) {
+            if (objective) {
+                document.getElementById('objectiveDisplay').textContent = `Your current objective: Find a ${objective}`;
+                document.getElementById('objectCheckButton').style.display = 'block';
+            } else {
+                document.getElementById('objectiveDisplay').textContent = "Waiting for next mission...";
+                document.getElementById('objectCheckButton').style.display = 'none';
+            }
+        }
+
+        async function setupObjectRecognition() {
+            video = document.getElementById('video');
+            const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+            video.srcObject = stream;
+            await new Promise(resolve => video.onloadedmetadata = resolve);
+            
+            model = await cocoSsd.load();
+            
+            document.getElementById('objectCheckButton').addEventListener('click', checkForObject);
+        }
+
+        async function checkForObject() {
+            video.style.display = 'block';
+            const predictions = await model.detect(video);
+            video.style.display = 'none';
+
+            const targetObject = document.getElementById('objectiveDisplay').textContent.split(': Find a ')[1];
+            const found = predictions.some(prediction => 
+                prediction.class.toLowerCase() === targetObject.toLowerCase() &&
+                prediction.score > 0.5
+            );
+
+            if (found) {
+                document.getElementById('result').textContent = `You found the ${targetObject}!`;
+                socket.emit('objectFound');
+            } else {
+                document.getElementById('result').textContent = "Object not found. Keep looking!";
+            }
+        }
+
+        window.onload = setupObjectRecognition;
+    </script>
+</body>
+</html>
