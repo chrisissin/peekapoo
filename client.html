@@ -39,7 +39,8 @@
     <div id="scoreboard"></div>
 
     <script>
-        const socket = io();
+        //const socket = io();
+        const socket = io(window.location.origin);
         let model, video;
 
         socket.on('connect', () => {
