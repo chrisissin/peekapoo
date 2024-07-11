@@ -31,10 +31,10 @@
             width: 100%;
             height: 100%;
         }
-        #detectedObjects {
+        #detectedObjects, #inventory {
             margin-top: 10px;
         }
-        #detectButton {
+        #detectButton, #nextMissionBtn, #useItemBtn {
             display: block;
             margin: 20px auto;
             padding: 10px 20px;
@@ -54,18 +54,12 @@
         .animate-text {
             animation: fadeInOut 3s ease-in-out;
         }
-        #nextMissionBtn {
-            display: none;
+        #objectInput {
+            display: block;
             margin: 20px auto;
-            padding: 10px 20px;
-            font-size: 18px;
-            background-color: #4CAF50;
-            color: white;
-            border: none;
-            cursor: pointer;
-        }
-        #nextMissionBtn:hover {
-            background-color: #45a049;
+            padding: 10px;
+            font-size: 16px;
+            width: 80%;
         }
     </style>
 </head>
@@ -74,87 +68,106 @@
     <div id="playerInfo"></div>
     <div id="storyline"></div>
     <div id="objectiveDisplay"></div>
+    <div id="inventory">Inventory: </div>
+    <input type="text" id="objectInput" placeholder="Enter objects to find (comma-separated)">
     <div id="videoContainer">
         <video id="video" playsinline autoplay></video>
         <canvas id="canvas"></canvas>
     </div>
     <button id="detectButton">Detect Objects</button>
+    <button id="useItemBtn" style="display: none;">Use Item</button>
     <div id="detectedObjects"></div>
     <div id="result"></div>
-    <button id="nextMissionBtn">Start Next Mission</button>
+    <button id="nextMissionBtn" style="display: none;">Start Next Mission</button>
 
     <script>
         class TemporalGuardians {
             constructor(numPlayers) {
                 this.numPlayers = numPlayers;
                 this.currentMission = null;
-                this.playerObjects = new Array(numPlayers).fill(null);
+                this.playerObjects = [];
+                this.inventory = [];
                 this.missions = {
-                    "Ancient Egypt": ["person", "dog", "book"],
-                    "Renaissance": ["person", "chair", "book"],
-                    "Industrial Revolution": ["person", "cell phone", "bottle"],
-                    "Information Age": ["keyboard", "cell phone", "mouse"]
-                };
-                this.storylines = {
                     "Ancient Egypt": "The Chronovores are threatening the legacy of the pharaohs! We must secure key objects to preserve this crucial period of human history.",
                     "Renaissance": "The great works of da Vinci and his contemporaries are at risk! Find the objects that represent the artistic and intellectual revolution of this era.",
                     "Industrial Revolution": "The dawn of modern industry is under attack! We need to protect the inventions that changed the course of human progress.",
                     "Information Age": "The digital revolution is being erased from time! Secure the objects that symbolize the rapid technological advancements of our era."
                 };
+                this.giftItems = ["dog", "book", "bottle", "chair", "person", "cell phone"];
             }
 
-            startNewMission() {
+            startNewMission(objects) {
                 const missionKeys = Object.keys(this.missions);
                 this.currentMission = missionKeys[Math.floor(Math.random() * missionKeys.length)];
-                const objects = this.missions[this.currentMission];
-                this.playerObjects = new Array(this.numPlayers).fill(null)
-                    .map((_, i) => objects[i % objects.length]);
+                this.playerObjects = objects;
                 return {
                     mission: this.currentMission,
                     objects: this.playerObjects,
-                    storyline: this.storylines[this.currentMission]
+                    storyline: this.missions[this.currentMission]
                 };
             }
 
-            objectFound(playerId) {
-                this.playerObjects[playerId] = null;
+            objectFound(object) {
+                const index = this.playerObjects.indexOf(object);
+                if (index > -1) {
+                    this.playerObjects.splice(index, 1);
+                }
                 return this.missionComplete();
             }
 
             missionComplete() {
-                return this.playerObjects.every(obj => obj === null);
+                return this.playerObjects.length === 0;
+            }
+
+            getGiftItem() {
+                const giftItem = this.giftItems[Math.floor(Math.random() * this.giftItems.length)];
+                this.inventory.push(giftItem);
+                return giftItem;
+            }
+
+            useItem(item) {
+                const index = this.inventory.indexOf(item);
+                if (index > -1) {
+                    this.inventory.splice(index, 1);
+                    return true;
+                }
+                return false;
             }
         }
 
         let game, model, video, canvas, ctx;
-        const currentPlayerId = 0;
 
         async function initGame() {
             game = new TemporalGuardians(1);
-            startNewMission();
-            try {
-                await setupObjectRecognition();
-            } catch (error) {
-                console.error("Error setting up object recognition:", error);
-                document.getElementById('result').textContent = "Error: " + error.message;
-            }
+            await setupObjectRecognition();
+            document.getElementById('objectInput').addEventListener('change', startNewMission);
+            document.getElementById('useItemBtn').addEventListener('click', useItem);
+            updateInventoryDisplay();
         }
 
         function startNewMission() {
-            const { mission, objects, storyline } = game.startNewMission();
+            const objectInput = document.getElementById('objectInput');
+            const objects = objectInput.value.split(',').map(obj => obj.trim().toLowerCase());
+            if (objects.length === 0 || (objects.length === 1 && objects[0] === '')) {
+                alert('Please enter at least one object to find.');
+                return;
+            }
+            const { mission, storyline } = game.startNewMission(objects);
             document.getElementById('storyline').textContent = storyline;
             updateObjectiveDisplay();
             document.getElementById('result').textContent = '';
             document.getElementById('nextMissionBtn').style.display = 'none';
+            updateInventoryDisplay();
         }
 
         function updateObjectiveDisplay() {
-            const objective = game.playerObjects[currentPlayerId];
-            if (objective) {
-                document.getElementById('objectiveDisplay').textContent = `Your current objective: Find a ${objective}`;
-            } else {
-                document.getElementById('objectiveDisplay').textContent = "Mission Complete!";
-            }
+            const objectives = game.playerObjects.join(', ');
+            document.getElementById('objectiveDisplay').textContent = `Your current objectives: Find ${objectives}`;
+        }
+
+        function updateInventoryDisplay() {
+            document.getElementById('inventory').textContent = `Inventory: ${game.inventory.join(', ')}`;
+            document.getElementById('useItemBtn').style.display = game.inventory.length > 0 ? 'block' : 'none';
         }
 
         function animateText(text) {
@@ -171,33 +184,24 @@
             canvas = document.getElementById('canvas');
             ctx = canvas.getContext('2d');
 
-            console.log("Requesting camera access...");
             try {
                 const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-                console.log("Camera access granted.");
                 video.srcObject = stream;
                 await new Promise(resolve => video.onloadedmetadata = resolve);
-                console.log("Video metadata loaded.");
                 canvas.width = video.videoWidth;
                 canvas.height = video.videoHeight;
-                console.log("Canvas size set to", canvas.width, "x", canvas.height);
                 video.play();
             } catch (error) {
                 console.error("Error accessing camera:", error);
                 throw new Error("Unable to access camera. Please ensure you've granted camera permissions.");
             }
 
-            console.log("Loading COCO-SSD model...");
             model = await cocoSsd.load();
-            console.log("COCO-SSD model loaded.");
-
             document.getElementById('detectButton').addEventListener('click', detectObjects);
         }
 
         async function detectObjects() {
-            console.log("Detecting objects...");
             const predictions = await model.detect(video);
-            console.log("Predictions:", predictions);
             
             ctx.clearRect(0, 0, canvas.width, canvas.height);
             ctx.font = '18px Arial';
@@ -215,22 +219,43 @@
 
                 detectedObjectsElement.innerHTML += `${prediction.class} (${Math.round(prediction.score * 100)}% confidence)<br>`;
 
-                if (prediction.class.toLowerCase() === game.playerObjects[currentPlayerId]?.toLowerCase()) {
-                    const foundText = `You found the ${game.playerObjects[currentPlayerId]}!`;
-                    animateText(foundText);
-                    if (game.objectFound(currentPlayerId)) {
-                        setTimeout(() => {
-                            animateText("Mission Complete!");
-                            document.getElementById('nextMissionBtn').style.display = 'block';
-                        }, 3000);
-                    } else {
-                        updateObjectiveDisplay();
-                    }
-                }
+                handleFoundObject(prediction.class.toLowerCase());
             });
         }
 
-        document.getElementById('nextMissionBtn').addEventListener('click', startNewMission);
+        function handleFoundObject(object) {
+            if (game.playerObjects.includes(object)) {
+                const foundText = `You found the ${object}!`;
+                animateText(foundText);
+                game.objectFound(object);
+                updateObjectiveDisplay();
+                
+                if (game.missionComplete()) {
+                    const giftItem = game.getGiftItem();
+                    setTimeout(() => {
+                        animateText(`Mission Complete! You received a ${giftItem}!`);
+                        updateInventoryDisplay();
+                        document.getElementById('nextMissionBtn').style.display = 'block';
+                    }, 3000);
+                }
+            }
+        }
+
+        function useItem() {
+            if (game.inventory.length > 0) {
+                const item = game.inventory[0];
+                if (game.useItem(item)) {
+                    animateText(`Used ${item}!`);
+                    handleFoundObject(item);
+                    updateInventoryDisplay();
+                }
+            }
+        }
+
+        document.getElementById('nextMissionBtn').addEventListener('click', () => {
+            document.getElementById('objectInput').value = '';
+            startNewMission();
+        });
 
         window.onload = initGame;
     </script>
