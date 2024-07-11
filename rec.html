@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Temporal Guardians</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        #videoContainer {
+            position: relative;
+            width: 100%;
+            max-width: 640px;
+            margin: 20px auto;
+            border: 2px solid #333;
+        }
+        #video, #canvas {
+            width: 100%;
+            display: block;
+        }
+        #targetCanvas {
+            display: none;
+        }
+        button {
+            display: block;
+            margin: 20px auto;
+            padding: 10px 20px;
+            font-size: 18px;
+        }
+        #result {
+            font-size: 24px;
+            font-weight: bold;
+            text-align: center;
+            margin: 20px 0;
+        }
+    </style>
+</head>
+<body>
+    <h1>Temporal Guardians</h1>
+    <div id="objectiveDisplay"></div>
+    <div id="videoContainer">
+        <video id="video" playsinline autoplay></video>
+        <canvas id="canvas"></canvas>
+    </div>
+    <canvas id="targetCanvas"></canvas>
+    <button id="captureButton">Capture Target</button>
+    <button id="detectButton" style="display:none;">Find Target</button>
+    <div id="result"></div>
+
+    <script>
+        let video, canvas, ctx, targetCanvas, targetCtx;
+        let targetImage = null;
+
+        async function setupCamera() {
+            video = document.getElementById('video');
+            canvas = document.getElementById('canvas');
+            ctx = canvas.getContext('2d');
+            targetCanvas = document.getElementById('targetCanvas');
+            targetCtx = targetCanvas.getContext('2d');
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                video.srcObject = stream;
+                await new Promise(resolve => video.onloadedmetadata = resolve);
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                targetCanvas.width = video.videoWidth;
+                targetCanvas.height = video.videoHeight;
+                video.play();
+            } catch (error) {
+                console.error("Error accessing camera:", error);
+                alert("Unable to access camera. Please ensure you've granted camera permissions.");
+            }
+        }
+
+        function captureTarget() {
+            targetCtx.drawImage(video, 0, 0, targetCanvas.width, targetCanvas.height);
+            targetImage = cv.imread(targetCanvas);
+            document.getElementById('captureButton').style.display = 'none';
+            document.getElementById('detectButton').style.display = 'block';
+            document.getElementById('objectiveDisplay').textContent = "Great! Now find the target object in your surroundings.";
+        }
+
+        function detectObject() {
+            let src = cv.imread(canvas);
+            let dst = new cv.Mat();
+            let mask = new cv.Mat();
+            cv.matchTemplate(src, targetImage, dst, cv.TM_CCOEFF_NORMED);
+            cv.threshold(dst, mask, 0.8, 255, cv.THRESH_BINARY);
+            
+            let maxVal = 0;
+            let maxLoc = new cv.Point(-1, -1);
+            //cv.minMaxLoc(dst, null, maxVal, null, maxLoc, mask);
+            try{
+                //let minMaxResult = cv.minMaxLoc(src);
+                let minMaxResult = cv.minMaxLoc(dst);
+                maxVal = minMaxResult.maxVal;
+                maxLoc = minMaxResult.maxLoc;
+                console.log(minMaxResult);
+            } catch (e) {
+                console.error('Error:', e);
+            }
+            
+            if (maxVal > 0.8) {
+                document.getElementById('result').textContent = "Target found!";
+                // Draw a rectangle around the found object
+                /*
+                let matchRect = new cv.Rect(maxLoc.x, maxLoc.y, targetImage.cols, targetImage.rows);
+                cv.rectangle(src, matchRect, [0, 255, 0, 255], 2);
+                cv.imshow(canvas, src);
+                */
+                let point1 = new cv.Point(maxLoc.x, maxLoc.y);
+                let point2 = new cv.Point(maxLoc.x + targetImage.cols, maxLoc.y + targetImage.rows);
+                cv.rectangle(src, point1, point2, [0, 255, 0, 255], 2);
+                cv.imshow('canvas', src);
+            } else {
+                document.getElementById('result').textContent = "Target not found. Keep searching!";
+            }
+
+            src.delete(); dst.delete(); mask.delete();
+        }
+        /*
+        function detectObject() {
+            let src = cv.imread(canvas);
+            let dst = new cv.Mat();
+            let mask = new cv.Mat();
+            cv.matchTemplate(src, targetImage, dst, cv.TM_CCOEFF_NORMED);
+            cv.threshold(dst, mask, 0.8, 255, cv.THRESH_BINARY);
+            
+            let minMaxResult = cv.minMaxLoc(dst, mask);
+            let maxVal = minMaxResult.maxVal;
+            let maxLoc = minMaxResult.maxLoc;
+
+            if (maxVal > 0.8) {
+                document.getElementById('result').textContent = "Target found!";
+                // Draw a rectangle around the found object
+                let matchRect = new cv.Rect(maxLoc.x, maxLoc.y, targetImage.cols, targetImage.rows);
+                cv.rectangle(src, matchRect, [0, 255, 0, 255], 2);
+                cv.imshow(canvas, src);
+            } else {
+                document.getElementById('result').textContent = "Target not found. Keep searching!";
+            }
+
+            src.delete(); dst.delete(); mask.delete();
+        }
+*/
+
+        function processFrame() {
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            requestAnimationFrame(processFrame);
+        }
+
+        async function init() {
+            await setupCamera();
+            document.getElementById('captureButton').addEventListener('click', captureTarget);
+            document.getElementById('detectButton').addEventListener('click', detectObject);
+            processFrame();
+        }
+
+        function loadOpenCV(onloadCallback) {
+            let script = document.createElement('script');
+            script.setAttribute('async', '');
+            script.setAttribute('type', 'text/javascript');
+            script.addEventListener('load', () => {
+                if (cv.getBuildInformation) {
+                    console.log(cv.getBuildInformation());
+                    onloadCallback();
+                } else {
+                    // WASM
+                    cv['onRuntimeInitialized'] = () => {
+                        console.log(cv.getBuildInformation());
+                        onloadCallback();
+                    }
+                }
+            });
+            script.addEventListener('error', () => {
+                console.error('Failed to load OpenCV.js');
+            });
+            script.src = 'https://docs.opencv.org/4.5.2/opencv.js';
+            let node = document.getElementsByTagName('script')[0];
+            node.parentNode.insertBefore(script, node);
+        }
+
+        // Load OpenCV.js and then initialize the application
+        loadOpenCV(() => {
+            console.log('OpenCV.js loaded');
+            init();
+        });
+    </script>
+</body>
+</html>
