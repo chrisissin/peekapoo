@@ -21,7 +21,7 @@
         }
         #video, #canvas {
             width: 100%;
-            display: block;
+            display: none;
         }
         #targetCanvas {
             width: 100%;
@@ -43,14 +43,14 @@
 </head>
 <body>
     <h1>Face Match Guardian</h1>
+    <button id="captureButton">Capture Target Face</button>
+    <button id="detectButton" style="display:none;">Find Target Face</button>
     <div id="objectiveDisplay"></div>
     <div id="videoContainer">
         <video id="video" playsinline autoplay></video>
     </div>
     <canvas id="canvas"></canvas>
     <canvas id="targetCanvas"></canvas>
-    <button id="captureButton">Capture Target Face</button>
-    <button id="detectButton" style="display:none;">Find Target Face</button>
     <div id="result"></div>
 
     <script>
