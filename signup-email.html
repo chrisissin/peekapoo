@@ -1,101 +1,41 @@
-import { Link } from "react-router-dom";
-import {
-  createUserWithEmailAndPassword,
-  getAuth
-} from "firebase/auth";
-import { useState } from "react";
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="X-UA-Compatible" content="ie=edge" />
+    <title>Firebase Example</title>
+    
+  </head>
+  <body>
+    <div id="firebaseui-auth-container"></div>
 
-const PasswordSignUp = () => {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
-
-  // instantiate the auth service SDK
-  const auth = getAuth();
-
-  const handleChange = (e) => {
-    const { name, value } = e.target;
-
-    if (name === "email") setEmail(value);
-    if (name === "password") setPassword(value);
-  };
-
-  // Handle user sign up with email and password
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    try {
-      // create a new user with email and password
-      const userCredential = await createUserWithEmailAndPassword(
-        auth,
-        email,
-        password
-      );
-
-      // Pull out user's data from the userCredential property
-      const user = userCredential.user;
-    } catch (err) {
-      // Handle errors here
-      const errorMessage = err.message;
-      const errorCode = err.code;
-
-      setError(true);
-
-      switch (errorCode) {
-        case "auth/weak-password":
-          setErrorMessage("The password is too weak.");
-          break;
-        case "auth/email-already-in-use":
-          setErrorMessage(
-            "This email address is already in use by another account."
-          );
-        case "auth/invalid-email":
-          setErrorMessage("This email address is invalid.");
-          break;
-        case "auth/operation-not-allowed":
-          setErrorMessage("Email/password accounts are not enabled.");
-          break;
-        default:
-          setErrorMessage(errorMessage);
-          break;
-      }
-    }
-  };
-
-  return (
-    <div className='signupContainer'>
-      <div className='signupContainer__box'>
-        <div className='signupContainer__box__inner'>
-          <h1>Sign Up</h1>
-          <form className='signupContainer__box__form' onSubmit={handleSubmit}>
-            <input
-              type='email'
-              placeholder='Email'
-              onChange={handleChange}
-              name='email'
-              value={email}
-            />
-            <input
-              type='password'
-              placeholder='Password'
-              onChange={handleChange}
-              name='password'
-              value={password}
-            />
-            <button type='submit'>Sign Up</button>
-            {error && <p>{errorMessage}</p>}
-          </form>
-
-          <div className='signupContainer__box__login'>
-            <p>
-              Already have an account? <Link to='/signin'>Sign In</Link>
-            </p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-export default PasswordSignUp;
+    <!-- The core Firebase JS SDK is always required and must be listed first -->
+    <script src="https://www.gstatic.com/firebasejs/6.3.3/firebase-app.js"></script>
+    <!-- TODO: Add SDKs for Firebase products that you want to use
+    https://firebase.google.com/docs/web/setup#config-web-app -->
+    <script src="https://www.gstatic.com/firebasejs/6.3.3/firebase-auth.js"></script>
+    <script>
+      // Your web app's Firebase configuration
+      const firebaseConfig = {
+            apiKey: "AIzaSyDLbgcGbx4CLzUUyOiA_Wno1ZoeykihMX8",
+            authDomain: "peekapo-e9f64.firebaseapp.com",
+            projectId: "peekapo-e9f64",
+            storageBucket: "peekapo-e9f64.appspot.com",
+            messagingSenderId: "268854529090",
+            appId: "1:268854529090:web:77508b89ed83b18fc731db",
+            measurementId: "G-QMRC0DRCZF"
+        };
+      // Initialize Firebase
+      firebase.initializeApp(firebaseConfig);
+    </script>
+    <!-- Firebase UI -->
+    <script src="https://cdn.firebase.com/libs/firebaseui/3.5.2/firebaseui.js"></script>
+    <link
+      type="text/css"
+      rel="stylesheet"
+      href="https://cdn.firebase.com/libs/firebaseui/3.5.2/firebaseui.css"
+    />
+    <script src="./auth.js"></script>
+  </body>
+</html>
