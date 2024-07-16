@@ -6,7 +6,7 @@ const firebaseConfig = {
   storageBucket: "peekapo-e9f64.appspot.com",
   messagingSenderId: "268854529090",
   appId: "1:268854529090:web:77508b89ed83b18fc731db",
-  measurementId: "G-QMRC0DRCZF
+  measurementId: "G-QMRC0DRCZF"
 };
 
 // Initialize Firebase
