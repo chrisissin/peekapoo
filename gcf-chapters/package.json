@@ -1,0 +1,19 @@
+{
+    "dependencies": {
+      "@google-cloud/functions-framework": "^3.4.1",
+      "cors": "^2.8.5",
+      "dotenv": "^16.4.5",
+      "mongodb": "^3.7.4"
+    },
+    "name": "testmongo",
+    "version": "1.0.0",
+    "main": "index.js",
+    "scripts": {
+      "start": "functions-framework --target=chapters"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "description": ""
+  }
+  
