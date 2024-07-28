@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login</title>
+</head>
+<body>
+    <h1>Login</h1>
+    <div id="user-info" style="display: none;">
+        <p id="user-name"></p>
+        <button id="logout-button">Logout</button>
+    </div>
+    <button id="login-button">Login with Google</button>
+<!--
+
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-app.js"></script>
+
+    <script src="https://www.gstatic.com/firebasejs/9.6.10/firebase-auth.js"></script>
+    <script src="app.js"></script>
+    -->
+    <h1>Select Your Chapter: </h1>
+    <div id="linksContainer"></div>
+    <form id="myForm">
+        <input type="text" id="objectiveinput" placeholder="objectives">
+        <input type="text" id="nameInput" placeholder="Enter your name">
+        <button type="button" onclick="sendInput()">Submit</button>
+    </form>
+    <button type="button" onclick="reset()">Reset</button>
+    <div id="datadisplay"></div>
+    <script>
+        function sendInput() {
+            const selectedValue = getSelectedRadioValue();
+            const name = document.getElementById("nameInput").value;
+            
+            if (name) {
+                // Redirect to another page with the parameter
+                document.getElementById('linksContainer').selectect
+                window.location.href = `story.html?playername=${encodeURIComponent(name)}&storyname=${encodeURIComponent(selectedValue)}`;
+            } else {
+                alert('Please enter your name');
+            }
+        }
+        //const API_URL = 'https://us-central1-peekapo-e9f64.cloudfunctions.net';
+        const API_URL = '';
+        // Using URLSearchParams
+        const urlParams = new URLSearchParams(window.location.search);
+        const playername = urlParams.get('playername');
+        document.getElementById("nameInput").textContent = playername;
+
+        function getSelectedRadioValue() {
+            const radios = document.getElementsByName('items');
+            for (const radio of radios) {
+                if (radio.checked) {
+                    return radio.value;
+                }
+            }
+            return null; // No radio button is selected
+        }
+
+        async function reset() {
+            const objectives = document.getElementById("objectiveinput").value || null;
+            const response = await fetch(`${API_URL}/reset`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ objectives})
+            });
+            const story = await response.json();
+            console.log(story);
+            displayData(story);
+        }
+        
+        async function fetchChapters() {
+            const response = await fetch(`${API_URL}/chapters`, {
+                method: 'GET',
+                headers: { 'Content-Type': 'application/json' }
+            });
+            const chapters = await response.json();
+            //debugger;
+            return chapters;
+        }
+        async function displayData(game) {
+            const dataContainer = document.getElementById('datadisplay');
+            dataContainer.innerHTML = ''; // Clear existing content
+            //debugger;
+            for (const key in game) {
+                if (game.hasOwnProperty(key)) {
+                    const div = document.createElement('div');
+                    div.className = 'item';
+                    div.innerHTML = `<span class="key">${key}:</span> <span class="value">${formatValue(game[key])}</span>`;
+                    dataContainer.appendChild(div);
+                }
+            }
+            function formatValue(value) {
+                if (Array.isArray(value)) {
+                    return value.join(', ');
+                } else if (typeof value === 'object' && value !== null) {
+                    return JSON.stringify(value, null, 2);
+                } else {
+                    return value;
+                }
+            }
+        }
+
+        function createRadioButtons(chapters) {
+            const container = document.getElementById('linksContainer');
+            chapters.forEach(chapter => {
+
+                const label = document.createElement('label');
+                const radioButton = document.createElement('input');
+                radioButton.type = 'radio';
+                radioButton.name = 'items';
+                radioButton.value = chapter.chaptername; // Adjust property based on your data structure
+
+                label.appendChild(radioButton);
+                label.appendChild(document.createTextNode(chapter.chaptername)); // Adjust property based on your data structure
+                container.appendChild(label);
+                container.appendChild(document.createElement('br'));
+            });
+        }
+        document.addEventListener('DOMContentLoaded', async () => {
+            const data = await fetchChapters();
+            createRadioButtons(data);
+        });
+
+
+    </script>
+</body>
+</html>
+

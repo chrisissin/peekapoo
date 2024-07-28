@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Temporal Guardians - Multiplayer</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        #videoContainer {
+            position: relative;
+            width: 100%;
+            max-width: 640px;
+            margin: 20px auto;
+            border: 2px solid #333;
+        }
+        #video {
+            width: 100%;
+            display: block;
+        }
+        #canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        #detectedObjects, #inventory {
+            margin-top: 10px;
+        }
+        #detectButton, #nextMissionBtn, #useItemBtn {
+            display: block;
+            margin: 20px auto;
+            padding: 10px 20px;
+            font-size: 18px;
+        }
+        @keyframes fadeInOut {
+            0% { opacity: 0; transform: scale(0.8); }
+            50% { opacity: 1; transform: scale(1.1); }
+            100% { opacity: 0; transform: scale(1); }
+        }
+        #result {
+            font-size: 24px;
+            font-weight: bold;
+            text-align: center;
+            margin: 20px 0;
+        }
+        .animate-text {
+            animation: fadeInOut 3s ease-in-out;
+        }
+        #objectInput {
+            display: none;
+            margin: 20px auto;
+            padding: 10px;
+            font-size: 16px;
+            width: 80%;
+        }
+        .data-container {
+            border: 1px solid #ccc;
+            padding: 10px;
+            max-width: 400px;
+            margin: 0 auto;
+        }
+        .data-item {
+            margin-bottom: 10px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Temporal Guardians - Multiplayer</h1>
+    Player Name: <h2 id="playerInfo"></h2>
+    story : <h3 id="storyline"></h3>
+    <div id="objectiveDisplay"></div>
+    <div id="inventory">Inventory: </div>
+     
+    <input type="text" id="objectInput" placeholder="Enter objects to find (comma-separated)">
+    <div id="videoContainer">
+        <video id="video" playsinline autoplay></video>
+        <canvas id="canvas"></canvas>
+    </div>
+    <button id="detectButton">Detect Objects</button>
+    <button id="useItemBtn" style="display: none;">Use Item</button>
+    <div id="detectedObjects"></div>
+    <div id="result"></div>
+    <div id="messagesdiv"></div>
+    <button id="nextMissionBtn" style="display: block;">Next Chapter</button>
+    <div class="data-container" id="dataContainer"></div>  
+
+    <script>
+        let ss = "wss";
+        if (location.hostname === "localhost" || location.hostname === "127.0.0.1")
+            ss = "ws";
+        const API_URL = '';
+        //const API_URL ="http://localhost:8080";
+        let socket = new WebSocket(`${ss}://${window.location.host}`);
+        //let socket = new WebSocket(`ws://${window.location.host}`);
+        
+        const urlParams = new URLSearchParams(window.location.search);
+        const playername = urlParams.get('playername');            
+
+        socket.onopen = function(e) {
+            console.log("[open] Connection established");
+        };
+
+        socket.onclose = function(event) {
+            if (event.wasClean) {
+                console.log(`[close] Connection closed cleanly, code=${event.code} reason=${event.reason}`);
+            } else {
+                console.log('[close] Connection died');
+            }
+        };
+
+        socket.onerror = function(error) {
+            console.log(`[error] ${error.message}`);
+        };
+
+        const messagesDiv = document.getElementById('messagesdiv');   
+         
+        socket.onmessage = (event) => {//debugger;
+            const data = JSON.parse(event.data);
+            console.log(" socket rec msg : ", data);
+            //message.textContent = `[${data.room}] ${data}`;
+            if(data.story.messagtoplayer){
+                animateText(data.story.messagtoplayer);
+            }
+            if(data.story.missioncomplete){
+                let storyid =  data.story.storyid;
+                handleMissionComplete();
+                //socket.send(JSON.stringify({ type: 'missioncomplete', storyid , playername}));
+            }
+        };        
+        
+        class TemporalGuardians {
+            constructor() {
+                this.data = {};
+                //this.playerName = playername || "nana";// Date.now().toString();
+                this.storyid = "669b4e0736ea0a6812de60e8";
+                //this.currentMission = null;
+                this.storyObjective = [];
+                this.inventory = [];
+                this.storyLine = "";
+                this.accomplishments = {};
+                this.missioncomplete = false;
+            }
+
+            async startStory() {
+                const response = await fetch(`${API_URL}/story?storyid=`+this.storyid, {
+                    method: 'GET',
+                    headers: { 'Content-Type': 'application/json' }
+                    //body: JSON.stringify({ playerName: this.playerName })
+                });
+                const data = await response.json();
+                //debugger;
+                //this.currentMission = data.mission;
+                this.playerName = urlParams.get('playername') || "empty";
+                Object.assign(this.data, data);
+                this.storyObjective = data.objective;
+                this.storyLine = data.storyline;
+                this.giftItem = data.giftItem;
+                const storyid = this.storyid;
+                socket.send(JSON.stringify({ type: 'join', storyid , playername}));
+                return data;
+            }
+
+            async objectFound(object) {
+                const response = await fetch(`${API_URL}/found`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ storyid : this.storyid, playername: this.playerName, found: object })
+                });
+                const data = await response.json();
+                Object.assign(this.data, data);
+                
+                socket.send(JSON.stringify({ type: 'message', room: this.storyid, storyid : this.storyid, playername: this.playerName, found: object } ))
+            }
+
+            useItem(item) {
+                const index = this.inventory.indexOf(item);
+                if (index > -1) {
+                    this.inventory.splice(index, 1);
+                    return true;
+                }
+                return false;
+            }
+        }
+
+        let game, model, video, canvas, ctx;
+
+        async function initGame() {
+            game = new TemporalGuardians();
+            await setupObjectRecognition();
+            await startStory();
+            displayData();
+            //document.getElementById('objectInput').addEventListener('change', startStory);
+            document.getElementById('useItemBtn').addEventListener('click', useItem);
+            updateInventoryDisplay();
+            document.getElementById('playerInfo').textContent = game.playerName;
+            document.getElementById('storyline').textContent = game.storyLine;
+        }
+
+        async function startStory() {
+            const objectInput = document.getElementById('objectInput');
+            /*const objects = objectInput.value.split(',').map(obj => obj.trim().toLowerCase());
+            if (objects.length === 0 || (objects.length === 1 && objects[0] === '')) {
+                alert('Please enter at least one object to find.');
+                return;
+            }*/
+            const { story } = await game.startStory();
+            //document.getElementById('storyline').textContent = story.storyLine;
+            updateObjectiveDisplay();
+            document.getElementById('result').textContent = '';
+            document.getElementById('nextMissionBtn').style.display = 'none';
+            updateInventoryDisplay();
+        }
+
+        function updateObjectiveDisplay() {
+            displayData();
+            const objectives = game.storyObjective.join(', ');
+            document.getElementById('objectiveDisplay').innerHTML = `Your current objectives are - Find : <h3> ${objectives} </h3>`;
+        }
+
+        function updateInventoryDisplay() {
+            document.getElementById('inventory').textContent = `Inventory: ${game.inventory.join(', ')}`;
+            document.getElementById('useItemBtn').style.display = game.inventory.length > 0 ? 'block' : 'none';
+        }
+
+        function animateText(text) {
+            const resultElement = document.getElementById('result');
+            resultElement.textContent = text;
+            const message = document.createElement('p');
+            message.textContent += text;
+            messagesDiv.appendChild(message);
+            resultElement.classList.add('animate-text');
+            setTimeout(() => {
+                resultElement.classList.remove('animate-text');
+            }, 3000);
+        }
+
+        async function setupObjectRecognition() {
+            video = document.getElementById('video');
+            canvas = document.getElementById('canvas');
+            ctx = canvas.getContext('2d');
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                video.srcObject = stream;
+                await new Promise(resolve => video.onloadedmetadata = resolve);
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                video.play();
+            } catch (error) {
+                console.error("Error accessing camera:", error);
+                throw new Error("Unable to access camera. Please ensure you've granted camera permissions.");
+            }
+
+            model = await cocoSsd.load();
+            document.getElementById('detectButton').addEventListener('click', detectObjects);
+        }
+
+        async function detectObjects() {
+            const predictions = await model.detect(video);
+            
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.font = '18px Arial';
+            ctx.fillStyle = '#00ff00';
+
+            const detectedObjectsElement = document.getElementById('detectedObjects');
+            detectedObjectsElement.innerHTML = 'Detected Objects:<br>';
+
+            predictions.forEach(prediction => {
+                const [x, y, width, height] = prediction.bbox;
+                ctx.strokeStyle = '#00ff00';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(x, y, width, height);
+                ctx.fillText(prediction.class, x, y > 10 ? y - 5 : 10);
+
+                detectedObjectsElement.innerHTML += `${prediction.class} (${Math.round(prediction.score * 100)}% confidence)<br>`;
+
+                handleFoundObject(prediction.class.toLowerCase());
+            });
+        }
+
+        async function handleMissionComplete() {
+            const response = await fetch(`${API_URL}/missioncomplete`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ storyid : game.storyid, playername: game.data.playerName })
+                });
+            const data = await response.json();                
+            animateText(data.messagtoplayer);
+            document.getElementById('detectButton').style.display = 'none';
+            document.getElementById('nextMissionBtn').style.display = 'block';
+        }
+
+        async function handleFoundObject(object) {
+            if (game.storyObjective.includes(object)) {
+                const foundText = `You found the ${object}!`;
+                animateText(foundText);
+                const missionComplete = await game.objectFound(object);      
+                updateObjectiveDisplay();
+            }
+        }
+/*
+        function animateMissionComplete()
+        {
+                    const giftItem = game.inventory[game.inventory.length - 1];
+                    setTimeout(() => {
+                        animateText(`Mission Complete! You received a ${giftItem}!`);
+                        updateInventoryDisplay();
+                        document.getElementById('nextMissionBtn').style.display = 'block';
+                    }, 3000);
+        }
+*/
+        function useItem() {
+            if (game.inventory.length > 0) {
+                const item = game.inventory[0];
+                if (game.useItem(item)) {
+                    animateText(`Used ${item}!`);
+                    handleFoundObject(item);
+                    updateInventoryDisplay();
+                }
+            }
+        }
+
+        document.getElementById('nextMissionBtn').addEventListener('click', () => {
+            //document.getElementById('objectInput').value = '';
+            location.href = "login.html";
+            startStory();
+        });
+
+        const accomplishmentsDiv = document.getElementById('accomplishmentsDiv');
+        // Function to display object data
+        async function displayData() {
+            const dataContainer = document.getElementById('dataContainer');
+            dataContainer.innerHTML = ''; // Clear existing content
+            //debugger;
+            for (const key in game.data) {
+                if (game.data.hasOwnProperty(key)) {
+                    const div = document.createElement('div');
+                    div.className = 'item';
+                    div.innerHTML = `<span class="key">${key}:</span> <span class="value">${formatValue(game.data[key])}</span>`;
+                    dataContainer.appendChild(div);
+                }
+            }
+            /*
+            if(game.data.missioncomplete)
+                animateMissionComplete();
+            */
+        }
+        // Helper function to format values
+        function formatValue(value) {
+            if (Array.isArray(value)) {
+                return value.join(', ');
+            } else if (typeof value === 'object' && value !== null) {
+                return JSON.stringify(value, null, 2);
+            } else {
+                return value;
+            }
+        }
+
+        // Initial display
+        window.onload = initGame;
+    </script>
+</body>
+</html>

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API and WebSocket Test Client</title>
+</head>
+<body>
+    <h1>API and WebSocket Test Client</h1>
+    
+    <h2>HTTP API Test</h2>
+    <button onclick="getData()">Get Data</button>
+    <button onclick="postData()">Post Data</button>
+    <div id="apiResult"></div>
+
+    <h2>WebSocket Test</h2>
+    <input type="text" id="messageInput" placeholder="Enter message">
+    <div id="wsMessages"></div>
+
+    <input id="roomInput" type="text" placeholder="Enter room name">
+    <button id="joinButton">Join Room</button>
+    <button id="leaveButton">Leave Room</button>
+    <button id="sendButton">Send Message</button>
+    <div id="messages"></div>
+    
+
+    <script>
+        // HTTP API functions
+        async function getData() {
+            const response = await fetch('/api/data');
+            const data = await response.json();
+            document.getElementById('apiResult').innerText = JSON.stringify(data, null, 2);
+        }
+
+        async function postData() {
+            const response = await fetch('/api/data', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ name: 'John Doe', email: 'john@example.com' }),
+            });
+            const result = await response.json();
+            document.getElementById('apiResult').innerText = JSON.stringify(result, null, 2);
+        }
+
+        const joinButton = document.getElementById('joinButton');
+        const leaveButton = document.getElementById('leaveButton');
+        const sendButton = document.getElementById('sendButton');
+        const roomInput = document.getElementById('roomInput');
+        const messageInput = document.getElementById('messageInput');
+        const messagesDiv = document.getElementById('messages');
+
+        let currentRoom = null;
+
+        // WebSocket functions
+        let socket = new WebSocket(`ws://${window.location.host}`);
+        /*
+        if (location.hostname === "localhost" || location.hostname === "127.0.0.1"){
+            socket = new WebSocket(`ws://${window.location.host}`);
+        }*/
+
+        socket.onopen = function(e) {
+            console.log("[open] Connection established");
+        };
+/*
+        socket.onmessage = function(event) {
+            console.log(`[message] Data received from server: ${event.data}`);
+            const messagesDiv = document.getElementById('wsMessages');
+            messagesDiv.innerHTML += `<p>Received: ${event.data}</p>`;
+        };
+*/
+        socket.onclose = function(event) {
+            if (event.wasClean) {
+                console.log(`[close] Connection closed cleanly, code=${event.code} reason=${event.reason}`);
+            } else {
+                console.log('[close] Connection died');
+            }
+        };
+
+        socket.onerror = function(error) {
+            console.log(`[error] ${error.message}`);
+        };
+
+        socket.onmessage = (event) => {debugger;
+            const data = JSON.parse(event.data);
+            const message = document.createElement('p');
+            message.textContent = `[${data.room}] ${data.message}`;
+            messagesDiv.appendChild(message);
+        };
+
+        joinButton.addEventListener('click', () => {
+            const room = roomInput.value.trim();
+            if (room) {
+                socket.send(JSON.stringify({ type: 'join', room }));
+                currentRoom = room;
+                console.log(`Joined room: ${room}`);
+            }
+        });
+
+        leaveButton.addEventListener('click', () => {
+            if (currentRoom) {
+                socket.send(JSON.stringify({ type: 'leave', room: currentRoom }));
+                console.log(`Left room: ${currentRoom}`);
+                currentRoom = null;
+            }
+        });
+
+        sendButton.addEventListener('click', () => {
+            const message = messageInput.value.trim();
+            if (currentRoom && message) {
+                socket.send(JSON.stringify({ type: 'message', room: currentRoom, message }));
+                messageInput.value = '';
+            }
+        });
+    </script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+{
+  "name": "cloud-run-mongodb-websocket",
+  "version": "1.0.0",
+  "description": "A Node.js application for Google Cloud Run with HTTP and WebSocket endpoints, connecting to MongoDB Atlas",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "npm install; node src/server.js",
+    "dev": "nodemon src/server.js"
+  },
+  "keywords": [
+    "nodejs",
+    "express",
+    "mongodb",
+    "websocket",
+    "cloud-run"
+  ],
+  "author": "Your Name",
+  "license": "ISC",
+  "dependencies": {
+    "dotenv": "^10.0.0",
+    "express": "^4.17.1",
+    "mongodb": "^4.1.0",
+    "ws": "^8.0.0",
+    "cors": "^2.8.5"
+  },
+  "devDependencies": {
+    "nodemon": "^2.0.12"
+  },
+  "engines": {
+    "node": "14.x"
+  }
+}
