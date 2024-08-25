@@ -73,6 +73,15 @@
         }
     </style>
 </head>
+<!-- Google tag (gtag.js) -->
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-PC9NDLWKYX"></script>
+<script>
+  window.dataLayer = window.dataLayer || [];
+  function gtag(){dataLayer.push(arguments);}
+  gtag('js', new Date());
+
+  gtag('config', 'G-PC9NDLWKYX');
+</script>
 <body>
     <h1>Temporal Guardians - Multiplayer</h1>
     Player Name: <h2 id="playerInfo"></h2>
@@ -261,8 +270,84 @@
             }
 
             model = await cocoSsd.load();
-            document.getElementById('detectButton').addEventListener('click', detectObjects);
+            setupCanvasClickHandler(); // Add this line
+            setupCanvasHoverHandler();
+            detectObjects();
         }
+
+        function setupCanvasHoverHandler() {
+            canvas.addEventListener('mousemove', handleCanvasHover);
+        }
+
+        function handleCanvasHover(event) {
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+
+            canvas.style.cursor = 'default';
+            for (let obj of detectedObjects) {
+                if (isPointInRect(x, y, obj.bbox)) {
+                    canvas.style.cursor = 'pointer';
+                    break;
+                }
+            }
+        }
+
+        // async function detectObjects() {
+        //     const predictions = await model.detect(video);
+            
+        //     ctx.clearRect(0, 0, canvas.width, canvas.height);
+        //     ctx.font = '18px Arial';
+        //     ctx.fillStyle = '#00ff00';
+
+        //     const detectedObjectsElement = document.getElementById('detectedObjects');
+        //     detectedObjectsElement.innerHTML = 'Detected Objects:<br>';
+
+        //     predictions.forEach(prediction => {
+        //         const [x, y, width, height] = prediction.bbox;
+        //         ctx.strokeStyle = '#00ff00';
+        //         ctx.lineWidth = 2;
+        //         ctx.strokeRect(x, y, width, height);
+        //         ctx.fillText(prediction.class, x, y > 10 ? y - 5 : 10);
+
+        //         detectedObjectsElement.innerHTML += `${prediction.class} (${Math.round(prediction.score * 100)}% confidence)<br>`;
+
+        //         handleFoundObject(prediction.class.toLowerCase());
+        //     });
+        // }
+
+        // async function detectObjects() {
+        //     const predictions = await model.detect(video);
+            
+        //     ctx.clearRect(0, 0, canvas.width, canvas.height);
+        //     ctx.font = '18px Arial';
+        //     ctx.fillStyle = '#00ff00';
+
+        //     const detectedObjectsElement = document.getElementById('detectedObjects');
+        //     detectedObjectsElement.innerHTML = 'Detected Objects:<br>';
+
+        //     predictions.forEach(prediction => {
+        //         const [x, y, width, height] = prediction.bbox;
+        //         ctx.strokeStyle = '#00ff00';
+        //         ctx.lineWidth = 2;
+        //         ctx.strokeRect(x, y, width, height);
+        //         ctx.fillText(prediction.class, x, y > 10 ? y - 5 : 10);
+
+        //         const button = document.createElement('button');
+        //         button.textContent = `Send ${prediction.class} `;//(${Math.round(prediction.score * 100)}% confidence)`;
+        //         button.addEventListener('click', function() {
+        //             handleFoundObject(prediction.class.toLowerCase());
+        //         })
+        //         detectedObjectsElement.appendChild(button);
+        //         detectedObjectsElement.appendChild(document.createElement('br'));
+        //     });
+
+        //     // Call detectObjects again for continuous detection
+        //     //requestAnimationFrame(detectObjects);
+        //     setTimeout(() => requestAnimationFrame(detectObjects), 1000);
+        // }     
+        
+        let detectedObjects = []; // Add this at the top of your script, outside any function
 
         async function detectObjects() {
             const predictions = await model.detect(video);
@@ -271,8 +356,7 @@
             ctx.font = '18px Arial';
             ctx.fillStyle = '#00ff00';
 
-            const detectedObjectsElement = document.getElementById('detectedObjects');
-            detectedObjectsElement.innerHTML = 'Detected Objects:<br>';
+            detectedObjects = []; // Clear previous detections
 
             predictions.forEach(prediction => {
                 const [x, y, width, height] = prediction.bbox;
@@ -281,11 +365,40 @@
                 ctx.strokeRect(x, y, width, height);
                 ctx.fillText(prediction.class, x, y > 10 ? y - 5 : 10);
 
-                detectedObjectsElement.innerHTML += `${prediction.class} (${Math.round(prediction.score * 100)}% confidence)<br>`;
-
-                handleFoundObject(prediction.class.toLowerCase());
+                // Store the detection data
+                detectedObjects.push({
+                    name: prediction.class.toLowerCase(),
+                    bbox: prediction.bbox
+                });
             });
+
+            // Call detectObjects again after a short delay
+            setTimeout(() => requestAnimationFrame(detectObjects), 1000); // 1 second delay
         }
+
+        function setupCanvasClickHandler() {
+            canvas.addEventListener('click', handleCanvasClick);
+        }
+
+        function handleCanvasClick(event) {
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+
+            // Check if the click is within any detected object
+            for (let obj of detectedObjects) {
+                if (isPointInRect(x, y, obj.bbox)) {
+                    handleFoundObject(obj.name);
+                    break;
+                }
+            }
+        }
+
+        function isPointInRect(x, y, bbox) {
+            return x >= bbox[0] && x <= bbox[0] + bbox[2] &&
+                y >= bbox[1] && y <= bbox[1] + bbox[3];
+        }
+        
 
         async function handleMissionComplete() {
             const response = await fetch(`${API_URL}/missioncomplete`, {
@@ -300,6 +413,7 @@
         }
 
         async function handleFoundObject(object) {
+            console.log(object)
             if (game.storyObjective.includes(object)) {
                 const foundText = `You found the ${object}!`;
                 animateText(foundText);
