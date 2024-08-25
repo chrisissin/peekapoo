@@ -71,6 +71,73 @@
         .data-item {
             margin-bottom: 10px;
         }
+        .section {
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+        }
+        .hidden {
+            display: none;
+        }
+        .floating-notification {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            background-color: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 15px;
+            border-radius: 5px;
+            max-width: 300px;
+            z-index: 1000;
+            transition: opacity 0.3s ease-in-out;
+        }
+        .hidden {
+            opacity: 0;
+            pointer-events: none;
+        }        
+        #socketMessagesList {
+            max-height: 300px;
+            overflow-y: auto;
+            border: 1px solid #ccc;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+        .debug-container {
+            position: fixed;
+            bottom: 10px;
+            left: 10px;
+            z-index: 1000;
+        }
+        .message {
+            margin-bottom: 10px;
+            padding: 5px;
+            border-bottom: 1px solid #eee;
+        }
+        #socketMessages {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 300px;
+            max-height: 80vh;
+            overflow-y: auto;
+            background-color: rgba(255, 255, 255, 0.2);
+            border: 1px solid #ccc;
+            padding: 10px;
+            z-index: 1000;
+            box-shadow: 0 0 10px rgba(0,0,0,0.1);
+        }
+        #socketMessagesList {
+            max-height: calc(80vh - 50px);
+            overflow-y: auto;
+        }
+        .message {
+            margin-bottom: 10px;
+            padding: 5px;
+            border-bottom: 1px solid #eee;
+        }        
     </style>
 </head>
 <!-- Google tag (gtag.js) -->
@@ -83,25 +150,61 @@
   gtag('config', 'G-PC9NDLWKYX');
 </script>
 <body>
-    <h1>Temporal Guardians - Multiplayer</h1>
-    Player Name: <h2 id="playerInfo"></h2>
-    story : <h3 id="storyline"></h3>
-    <div id="objectiveDisplay"></div>
-    <div id="inventory">Inventory: </div>
-     
-    <input type="text" id="objectInput" placeholder="Enter objects to find (comma-separated)">
-    <div id="videoContainer">
-        <video id="video" playsinline autoplay></video>
-        <canvas id="canvas"></canvas>
+    <div id="gameTitle" class="section">
+        <h1>Temporal Guardians - Multiplayer</h1>
+        <button onclick="scrollToSection('storyLine')">Start Game</button>
+        <button onclick="location.href = 'login.html';">login</button>
     </div>
-    <button id="detectButton">Detect Objects</button>
-    <button id="useItemBtn" style="display: none;">Use Item</button>
-    <div id="detectedObjects"></div>
-    <div id="result"></div>
-    <div id="messagesdiv"></div>
-    <button id="nextMissionBtn" style="display: block;">Next Chapter</button>
-    <div class="data-container" id="dataContainer"></div>  
 
+    <div id="storyLine" class="section">
+        <h2>Story</h2>
+        <p id="storyLineContent"></p>
+        <button onclick="scrollToSection('playerInfo')">Next</button>
+    </div>
+
+    <div id="playerInfo" class="section">
+        <h2>Player Information</h2>
+        <p>Player Name: <span id="playerNameDisplay"></span></p>
+        <button onclick="scrollToSection('objective')">Next</button>
+    </div>
+
+    <div id="objective" class="section">
+        <h2>Mission Objective</h2>
+        <div id="objectiveDisplay"></div>
+        <button onclick="scrollToSection('camera')">Start Mission</button>
+    </div>
+
+    <div id="camera" class="section">
+        <h5>Find the Target</h5>
+        <button onclick="toggleSocketMessages()">Toggle Server Messages</button>
+        <div id="inventory">Inventory: </div>
+        <button id="useItemBtn" style="display: none;">Use Item</button>
+        <div id="videoContainer">
+            <video id="video" playsinline autoplay></video>
+            <canvas id="canvas"></canvas>
+        </div>
+        <div id="socketMessages" style="display: inline;">
+            <div id="socketMessagesList"></div>
+        </div>
+    </div>
+
+    <div id="results" class="section">
+        <h2>Mission Results</h2>
+        <div id="result"></div>
+        <div id="messagesdiv"></div>
+        <button id="nextMissionBtn" style="display: none;">Next Chapter</button>
+    </div>
+    <div id="socketMessages" class="section">
+        <h2>Server Messages</h2>
+        <div id="socketMessagesList"></div>
+        <button onclick="scrollToSection('camera')">Back to Camera</button>
+    </div>
+    <div id="floatingNotification" class="floating-notification hidden"></div>
+    <div class="debug-container">
+        <button onclick="toggleDataContainer()">Toggle Debug Data</button>
+        <div class="data-container" id="dataContainer" style="display: none;"></div>
+    </div>
+</body>
     <script>
         let ss = "wss";
         if (location.hostname === "localhost" || location.hostname === "127.0.0.1")
@@ -132,19 +235,20 @@
 
         const messagesDiv = document.getElementById('messagesdiv');   
          
-        socket.onmessage = (event) => {//debugger;
+        socket.onmessage = (event) => {
             const data = JSON.parse(event.data);
-            console.log(" socket rec msg : ", data);
-            //message.textContent = `[${data.room}] ${data}`;
-            if(data.story.messagtoplayer){
+            console.log("socket rec msg: ", data);
+            
+            addSocketMessage(JSON.stringify(data.story.messagtoplayer)); // Add this line to log all messages
+            
+            if (data.story.messagtoplayer) {
                 animateText(data.story.messagtoplayer);
             }
-            if(data.story.missioncomplete){
-                let storyid =  data.story.storyid;
+            if (data.story.missioncomplete) {
+                let storyid = data.story.storyid;
                 handleMissionComplete();
-                //socket.send(JSON.stringify({ type: 'missioncomplete', storyid , playername}));
             }
-        };        
+        };
         
         class TemporalGuardians {
             constructor() {
@@ -202,16 +306,34 @@
 
         let game, model, video, canvas, ctx;
 
+        function scrollToSection(sectionId) {
+            document.querySelectorAll('.section').forEach(section => {
+                section.classList.add('hidden');
+            });
+            document.getElementById(sectionId).classList.remove('hidden');
+            window.scrollTo(0, 0);
+
+            // Show floating elements when in the camera section
+            const floatingElements = document.querySelectorAll('.floating-notification, #nextMissionBtn');
+            if (sectionId === 'camera') {
+                floatingElements.forEach(el => el.style.display = 'block');
+            } else {
+                floatingElements.forEach(el => el.style.display = 'none');
+            }
+        }
+
         async function initGame() {
             game = new TemporalGuardians();
             await setupObjectRecognition();
-            await startStory();
+            const storyData = await game.startStory();
+            
+            document.getElementById('storyLineContent').textContent = game.storyLine;
+            document.getElementById('playerNameDisplay').textContent = game.playerName;
+            updateObjectiveDisplay();
             displayData();
-            //document.getElementById('objectInput').addEventListener('change', startStory);
+            
             document.getElementById('useItemBtn').addEventListener('click', useItem);
             updateInventoryDisplay();
-            document.getElementById('playerInfo').textContent = game.playerName;
-            document.getElementById('storyline').textContent = game.storyLine;
         }
 
         async function startStory() {
@@ -230,9 +352,8 @@
         }
 
         function updateObjectiveDisplay() {
-            displayData();
             const objectives = game.storyObjective.join(', ');
-            document.getElementById('objectiveDisplay').innerHTML = `Your current objectives are - Find : <h3> ${objectives} </h3>`;
+            document.getElementById('objectiveDisplay').innerHTML = `Your current objectives are - Find: <h3>${objectives}</h3>`;
         }
 
         function updateInventoryDisplay() {
@@ -241,14 +362,18 @@
         }
 
         function animateText(text) {
-            const resultElement = document.getElementById('result');
-            resultElement.textContent = text;
+            const notificationElement = document.getElementById('floatingNotification');
+            notificationElement.textContent = text;
+            notificationElement.classList.remove('hidden');
+
+            // Add to messages div as well
             const message = document.createElement('p');
-            message.textContent += text;
-            messagesDiv.appendChild(message);
-            resultElement.classList.add('animate-text');
+            message.textContent = text;
+            document.getElementById('messagesdiv').appendChild(message);
+
+            // Hide the notification after 3 seconds
             setTimeout(() => {
-                resultElement.classList.remove('animate-text');
+                notificationElement.classList.add('hidden');
             }, 3000);
         }
 
@@ -272,7 +397,10 @@
             model = await cocoSsd.load();
             setupCanvasClickHandler(); // Add this line
             setupCanvasHoverHandler();
-            detectObjects();
+            document.getElementById('objective').querySelector('button').addEventListener('click', () => {
+                scrollToSection('camera');
+                detectObjects(); // Start object detection when camera section is shown
+            });
         }
 
         function setupCanvasHoverHandler() {
@@ -402,27 +530,32 @@
 
         async function handleMissionComplete() {
             const response = await fetch(`${API_URL}/missioncomplete`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ storyid : game.storyid, playername: game.data.playerName })
-                });
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ storyid: game.storyid, playername: game.data.playerName })
+            });
             const data = await response.json();                
             animateText(data.messagtoplayer);
-            document.getElementById('detectButton').style.display = 'none';
+            addSocketMessage(data.messagtoplayer);
             document.getElementById('nextMissionBtn').style.display = 'block';
+            
+            // Optionally, you can make the button float as well
+            document.getElementById('nextMissionBtn').style.position = 'fixed';
+            document.getElementById('nextMissionBtn').style.bottom = '70px';
+            document.getElementById('nextMissionBtn').style.right = '20px';
         }
 
         async function handleFoundObject(object) {
-            //console.log(object)
-            let foundText = "";
+            const foundText = `You found a ${object}!`;
+            animateText(foundText);
             if (game.storyObjective.includes(object)) {
-                foundText = `You found the ${object}!`;
                 const missionComplete = await game.objectFound(object);      
                 updateObjectiveDisplay();
-            }else{
-                foundText = `You found a ${object}! But we don't need it for now`;
+                
+                if (missionComplete) {
+                    handleMissionComplete();
+                }
             }
-            animateText(foundText);
         }
 /*
         function animateMissionComplete()
@@ -447,17 +580,15 @@
         }
 
         document.getElementById('nextMissionBtn').addEventListener('click', () => {
-            //document.getElementById('objectInput').value = '';
             location.href = "login.html";
-            startStory();
         });
+
 
         const accomplishmentsDiv = document.getElementById('accomplishmentsDiv');
         // Function to display object data
         async function displayData() {
             const dataContainer = document.getElementById('dataContainer');
             dataContainer.innerHTML = ''; // Clear existing content
-            //debugger;
             for (const key in game.data) {
                 if (game.data.hasOwnProperty(key)) {
                     const div = document.createElement('div');
@@ -466,10 +597,6 @@
                     dataContainer.appendChild(div);
                 }
             }
-            /*
-            if(game.data.missioncomplete)
-                animateMissionComplete();
-            */
         }
         // Helper function to format values
         function formatValue(value) {
@@ -482,8 +609,30 @@
             }
         }
 
+        function toggleDataContainer() {
+            const dataContainer = document.getElementById('dataContainer');
+            dataContainer.style.display = dataContainer.style.display === 'none' ? 'block' : 'none';
+        }
+
+        function addSocketMessage(message) {
+            const messagesList = document.getElementById('socketMessagesList');
+            const messageElement = document.createElement('div');
+            messageElement.className = 'message';
+            messageElement.textContent = message;
+            messagesList.appendChild(messageElement);
+            messagesList.scrollTop = messagesList.scrollHeight;
+        }        
+
+        function toggleSocketMessages() {
+            const socketMessages = document.getElementById('socketMessages');
+            socketMessages.style.display = socketMessages.style.display === 'none' ? 'block' : 'none';
+        }
+
         // Initial display
-        window.onload = initGame;
+        window.onload = () => {
+            initGame();
+            scrollToSection('gameTitle');
+        };
     </script>
 </body>
 </html>
