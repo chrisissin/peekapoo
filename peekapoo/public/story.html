@@ -413,13 +413,16 @@
         }
 
         async function handleFoundObject(object) {
-            console.log(object)
+            //console.log(object)
+            let foundText = "";
             if (game.storyObjective.includes(object)) {
-                const foundText = `You found the ${object}!`;
-                animateText(foundText);
+                foundText = `You found the ${object}!`;
                 const missionComplete = await game.objectFound(object);      
                 updateObjectiveDisplay();
+            }else{
+                foundText = `You found a ${object}! But we don't need it for now`;
             }
+            animateText(foundText);
         }
 /*
         function animateMissionComplete()
