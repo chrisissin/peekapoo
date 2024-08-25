@@ -15,6 +15,14 @@ module.exports = (db) => {
     res.json(result);
   });
 
+  router.post('/user', async (req, res) => {
+    const username = req.query["username"];
+    const collection = db.collection('users');
+    const user = await collection.findOne({ _id : new ObjectId(username)});
+    console.log("getttt  ", user, username);
+    res.status(200).json(user);
+  });
+
   router.get('/story', async (req, res) => {
     const storyid = req.query["storyid"];
     const collection = db.collection('story');
@@ -28,7 +36,8 @@ module.exports = (db) => {
     const { storyid, playername } = req.body;
     const collection = db.collection('story');
     let story = await collection.findOne({ _id : new ObjectId(storyid)});
-    const gift = story.gifts[Math.random(0,story.gifts.length)]|| null;
+    let rad = Math.floor(Math.random(0,story.gifts.length));
+    const gift = story.gifts[rad]|| null;
     story.messagtoplayer = " Mission Complete, you recived "+ gift || " " ;
     res.status(200).json(story);
     // todo update user inventory
