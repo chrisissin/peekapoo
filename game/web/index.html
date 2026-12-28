@@ -147,14 +147,14 @@ function ask(title, body, yes, onYes) {
 /* ================================================================ data */
 let lastJson = "", inflight = false;
 async function refresh(force) {
-  if (!S.code || !S.token) return render(true);
+  if (!S.code || !S.token) { if (force) render(true); return; }   // nothing to poll before joining
   if (inflight && !force) return;
   inflight = true;
   try {
     const t0 = Date.now();
     const res = await fetch(`/api/state?code=${encodeURIComponent(S.code)}&token=${encodeURIComponent(S.token)}`);
     const data = await res.json().catch(() => ({}));
-    if (res.status === 401 || res.status === 404) { forget(); S.error = res.status === 404 ? "That game doesn't exist any more." : null; return render(true); }
+    if (res.status === 401 || res.status === 404) { forget(); S.error = res.status === 404 ? "That game doesn't exist any more." : null; lastJson = ""; return render(true); }
     if (!res.ok) return;
     S.offset = data.now - (t0 + Date.now()) / 2;
     const json = JSON.stringify(data, (k, v) => (k === "now" ? undefined : v));
@@ -212,15 +212,16 @@ function showResult(q, a, left) {
 
 /* ================================================================ entry screens */
 function entryView() {
-  const name = h("input", { type: "text", id: "name", maxlength: 30, placeholder: "What should we call you?", autocomplete: "nickname" });
-  const code = h("input", { type: "text", id: "code", maxlength: 8, placeholder: "ABC123", autocapitalize: "characters", value: S.code || "" });
+  const name = h("input", { type: "text", id: "name", maxlength: 30, placeholder: "What should we call you?", autocomplete: "nickname", value: S.nameDraft || "", oninput: (e) => (S.nameDraft = e.target.value) });
+  const code = h("input", { type: "text", id: "code", maxlength: 8, placeholder: "ABC123", autocapitalize: "characters", value: S.codeDraft ?? S.code ?? "", oninput: (e) => (S.codeDraft = e.target.value) });
+  name.addEventListener("keydown", (e) => e.key === "Enter" && go(false));
   const joining = !!qs.get("g");
   const go = async (create) => {
     try {
       const r = create ? await api("/groups", { name: name.value }) : await api("/join", { code: code.value.trim().toUpperCase(), name: name.value });
       S.code = r.code; S.token = r.token; saveSession(r.code, r.token);
       history.replaceState(null, "", `${location.pathname}?g=${r.code}${SLOT ? "&p=" + SLOT : ""}${create ? "#gm" : ""}`);
-      S.error = null; route(); await refresh(true);
+      S.error = null; S.nameDraft = ""; S.codeDraft = null; route(); await refresh(true);
     } catch (e) { toast(e.message); }
   };
   return [h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, "Peekapoo"), h("div", { class: "sub" }, "Little photo quests, played together even when you're apart.")),
@@ -450,7 +451,7 @@ function tick() {
   const t = now();
   for (const el of document.querySelectorAll(".cd")) el.textContent = dur(Number(el.dataset.to) - t);
   for (const el of document.querySelectorAll(".cdbar")) { const f = Number(el.dataset.from), to = Number(el.dataset.to); el.style.width = Math.max(0, Math.min(100, 100 * (to - t) / (to - f))) + "%"; }
-  if (S.view && S.view.round) {
+  if (S.token && S.view && S.view.round) {
     const cur = quests().map((q) => qstate(q, t)).join();
     if (tick.states !== undefined && cur !== tick.states) { tick.states = cur; render(); refresh(); return; }
     tick.states = cur;
