@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffcd3c">
+<title>Peekapoo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#fff8ea,#160f29);--card:light-dark(#ffffff,#231a3d);--ink:light-dark(#1f1633,#f5f0ff);--muted:light-dark(#6d6383,#b3a8cf);
+  --sun:light-dark(#ffcd3c,#3a2a6a);--sun-ink:light-dark(#1f1633,#ffe28a);--plum:light-dark(#3b2a6b,#c9b8ff);--coral:#ff4f6d;
+  --line:light-dark(#efe4cc,#352a55);--good:light-dark(#0f7a52,#5fe0a8);--good-bg:light-dark(#dff5ea,#173a30);--warn:light-dark(#9a5a00,#ffc46b);--warn-bg:light-dark(#fff0cf,#3d2f17);--bad:light-dark(#b4232f,#ff8f99);--bad-bg:light-dark(#ffe3e5,#3e1b25)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Nunito,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.display{font-family:Fredoka,Nunito,system-ui,sans-serif;font-weight:600;letter-spacing:-.2px;margin:0}
+h2{font-size:20px}
+a{color:inherit}
+button,.btn{font:600 17px/1.2 Fredoka,Nunito,sans-serif;border:0;border-radius:16px;padding:14px 20px;min-height:48px;background:var(--plum);color:light-dark(#fff,#160f29);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;text-decoration:none;transition:transform .1s}
+button:active,.btn:active{transform:scale(.97)}button:disabled{opacity:.5;cursor:default}
+button:focus-visible,.btn:focus-within,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+.hot{background:var(--coral);color:#fff}.soft{background:var(--line);color:var(--ink)}.wide{width:100%}.big{font-size:20px;min-height:64px;border-radius:20px}
+.small{min-height:40px;padding:8px 12px;font-size:15px;border-radius:12px}
+input[type=text],input[type=number],textarea,select{font:16px Nunito,sans-serif;width:100%;padding:12px 14px;border:2px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);min-height:48px}
+label.f{display:block;font-size:14px;font-weight:700;color:var(--muted);margin:12px 0 5px}
+.muted{color:var(--muted);font-size:15px}.center{text-align:center}
+header{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:4px;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;background:var(--sun);color:var(--sun-ink);font-size:15px}
+header .brand{font:700 18px Fredoka,sans-serif;margin-right:auto;text-decoration:none}
+header a,header button{color:inherit;font:700 15px Nunito,sans-serif;text-decoration:none;padding:6px 10px;border-radius:10px;min-height:36px;background:transparent;display:inline-flex;align-items:center}
+header [aria-current]{background:light-dark(rgba(31,22,51,.12),rgba(255,226,138,.16))}
+main{max-width:560px;margin:0 auto;padding:0 16px calc(40px + env(safe-area-inset-bottom))}
+.band{background:var(--sun);color:var(--sun-ink);margin:0 -16px;padding:14px 20px 22px;border-radius:0 0 28px 28px}
+.band h1{font-size:30px;line-height:1.05}.band .sub{font-size:15px;opacity:.8;margin-top:4px}
+.pips{display:flex;gap:8px;margin-top:14px}
+.pip{flex:1;height:10px;border-radius:99px;background:light-dark(rgba(31,22,51,.15),rgba(255,226,138,.18))}
+.pip.open{background:var(--coral);animation:glow 1.6s infinite}.pip.yes{background:var(--good)}.pip.partial{background:var(--warn)}.pip.no{background:var(--bad)}
+@keyframes glow{50%{opacity:.55}}
+.card{background:var(--card);border-radius:24px;padding:20px;margin:18px 0;box-shadow:0 2px 0 var(--line)}
+.kicker{font:600 14px Fredoka,sans-serif;color:var(--coral)}
+.quest{font:600 34px/1.08 Fredoka,sans-serif;margin:6px 0 4px}
+.timer{display:flex;align-items:center;gap:10px;margin:12px 0 18px;font-size:15px;color:var(--muted)}
+.timer .bar{flex:1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}.timer .bar i{display:block;height:100%;background:var(--coral);transition:width 1s linear}
+.timer b,.cd{font-variant-numeric:tabular-nums}
+.say{background:var(--warn-bg);border-radius:16px;padding:10px 14px;font-size:15px;margin:10px 0}.say b{color:var(--warn)}
+.cam{position:relative;overflow:hidden}.cam input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}
+.preview{width:100%;border-radius:18px;display:block;max-height:60vh;object-fit:cover;background:var(--line)}
+.row{display:flex;gap:10px}.row>*{flex:1}
+.mascot{width:150px;height:auto;display:block;margin:6px auto 0}
+.people{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.person{background:var(--line);border-radius:99px;padding:6px 12px;font-size:14px;font-weight:700}
+.thumb{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:16px;display:block;background:var(--line)}
+.entry{margin-top:18px}.entry .who{display:flex;justify-content:space-between;align-items:center;margin:8px 2px 4px;gap:8px}
+.chip{font-size:13px;font-weight:700;padding:3px 10px;border-radius:99px;white-space:nowrap}
+.chip.yes{background:var(--good-bg);color:var(--good)}.chip.partial{background:var(--warn-bg);color:var(--warn)}.chip.no{background:var(--bad-bg);color:var(--bad)}
+.voted{background:var(--good-bg);color:var(--good)}
+table{width:100%;border-collapse:collapse}td{padding:12px 4px;border-bottom:2px solid var(--line);vertical-align:middle}tr:last-child td{border:0}
+td.n{width:36px;font:700 18px Fredoka,sans-serif;color:var(--muted)}td.p{text-align:right;font:700 20px Fredoka,sans-serif}
+tr.me td{background:light-dark(#fff6d6,#2c2150)}
+.scrim{position:fixed;inset:0;background:rgba(22,15,41,.55);display:flex;align-items:flex-end;justify-content:center;z-index:20;animation:fade .2s}
+.sheet{width:100%;max-width:560px;background:var(--card);border-radius:28px 28px 0 0;padding:26px 20px calc(24px + env(safe-area-inset-bottom));text-align:center;animation:rise .35s cubic-bezier(.2,.9,.3,1.25)}
+.sheet .pts{font:700 56px/1 Fredoka,sans-serif;margin:8px 0}.sheet .verdict{font:600 26px Fredoka,sans-serif}
+.busy{position:fixed;inset:0;background:rgba(22,15,41,.6);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:#fff;font:600 19px Fredoka,sans-serif;z-index:30}
+.spin{width:44px;height:44px;border-radius:50%;border:5px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}@keyframes rise{from{transform:translateY(80px);opacity:0}}@keyframes fade{from{opacity:0}}
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:14px;z-index:40;max-width:92%;text-align:center;font-weight:700}
+.qedit{border:2px solid var(--line);border-radius:18px;padding:14px;margin:12px 0}.qedit .head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.status{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;font-size:15px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:var(--line)}.dot.open{background:var(--coral)}.dot.closed{background:var(--muted)}
+.code{font:700 28px Fredoka,sans-serif;letter-spacing:4px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header><a class="brand" href="#play">Peekapoo</a><span id="nav"></span></header>
+<main id="app"><div class="card center muted" style="margin-top:40px">Loading…</div></main>
+<script>
+{
+/* ================================================================ state */
+const app = document.getElementById("app"), nav = document.getElementById("nav");
+const qs = new URLSearchParams(location.search);
+const SLOT = qs.get("p") || "";            // ?p=2 plays as a second person in the same browser
+const isPhone = matchMedia("(pointer:coarse)").matches;
+const TYPES = { object: "A thing", attribute: "A quality", wild: "Wild card" };
+const BANK = {
+  attribute: ["Something round", "Something red", "Something older than you", "Something soft", "Something shiny", "Something with writing on it", "Something blue", "Something tiny", "Something striped"],
+  object: ["A book", "A mug or cup", "A plant", "A pair of shoes", "A clock or watch", "A key", "A spoon", "A pen", "A hat"],
+  wild: ["Something that makes you smile", "The most useful thing within reach", "Something that makes a noise", "Your view right now", "Something that looks like a face", "The oldest thing in the room"],
+};
+const PRESETS = {
+  quick: ["Quick test", "3 quests, 2 min apart, 4 min each", [[0, 4, "object"], [2, 4, "attribute"], [4, 4, "wild"]]],
+  lunch: ["Lunch break", "15 min apart, 20 min each", [[0, 20, "object"], [15, 20, "attribute"], [30, 20, "wild"]]],
+  day: ["All day", "4 hours apart, 3 hours each", [[0, 180, "attribute"], [240, 180, "object"], [480, 180, "wild"]]],
+};
+const S = { code: (qs.get("g") || "").toUpperCase(), token: null, view: null, offset: 0, route: "play", photo: null, caption: "", retry: new Set(), draft: null, busy: false, error: null };
+const key = (code) => `peekapoo:${code}${SLOT ? ":" + SLOT : ""}`;
+function loadSession() { try { const s = JSON.parse(localStorage.getItem(key(S.code)) || "null"); S.token = s && s.token; } catch (_) { S.token = null; } }
+function saveSession(code, token) { try { localStorage.setItem(key(code), JSON.stringify({ token })); localStorage.setItem("peekapoo:last" + (SLOT ? ":" + SLOT : ""), code); } catch (_) {} }
+function forget() { try { localStorage.removeItem(key(S.code)); } catch (_) {} S.token = null; S.view = null; }
+if (!S.code) { try { S.code = localStorage.getItem("peekapoo:last" + (SLOT ? ":" + SLOT : "")) || ""; } catch (_) {} }
+if (S.code) loadSession();
+
+/* ================================================================ helpers */
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v === true) el.setAttribute(k, "");
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return el;
+}
+const svg = (m) => { const d = document.createElement("div"); d.innerHTML = m; return d.firstElementChild; };
+const now = () => Date.now() + S.offset;
+const dur = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); if (s >= 3600) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`; return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const pick = (l) => l[Math.floor(Math.random() * l.length)];
+const buzz = (p) => { try { navigator.vibrate && navigator.vibrate(p); } catch (_) {} };
+function toast(t) { const el = h("div", { class: "toast", role: "status" }, t); document.body.append(el); setTimeout(() => el.remove(), 3400); }
+function busy(t) { const el = h("div", { class: "busy" }, h("div", { class: "spin" }), t); document.body.append(el); return () => el.remove(); }
+const qstate = (q, t = now()) => (q.opensAt == null ? "upcoming" : t < q.opensAt ? "upcoming" : t < q.closesAt ? "open" : "closed");
+const link = () => `${location.origin}${location.pathname}?g=${S.code}`;
+const narrator = () => (S.view && S.view.round && S.view.round.story && S.view.round.story.narrator) || "Tock";
+const MASCOT = `<svg class="mascot" viewBox="0 0 200 120" aria-hidden="true"><path d="M20 110 Q100 -10 180 110 Z" fill="#ffcd3c" stroke="#1f1633" stroke-width="5"/><ellipse cx="78" cy="70" rx="18" ry="22" fill="#fff" stroke="#1f1633" stroke-width="5"/><ellipse cx="122" cy="70" rx="18" ry="22" fill="#fff" stroke="#1f1633" stroke-width="5"/><circle cx="84" cy="74" r="8" fill="#1f1633"/><circle cx="128" cy="74" r="8" fill="#1f1633"/><circle cx="87" cy="70" r="2.5" fill="#fff"/><circle cx="131" cy="70" r="2.5" fill="#fff"/><path d="M8 110 H192" stroke="#1f1633" stroke-width="6" stroke-linecap="round"/></svg>`;
+const CAMERA = `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="4"/></svg>`;
+
+async function api(path, body) {
+  const opts = body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: S.code, token: S.token, ...body }) } : {};
+  const res = await fetch("/api" + path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(data.error || "Something went wrong. Try again."); e.status = res.status; throw e; }
+  return data;
+}
+async function act(path, body, ok) {
+  const done = busy("One moment…");
+  try { const r = await api(path, body); if (ok) toast(ok); return r; } catch (e) { toast(e.message); return null; } finally { done(); await refresh(true); }
+}
+function ask(title, body, yes, onYes) {
+  const close = () => scrim.remove();
+  const scrim = h("div", { class: "scrim", onclick: (e) => e.target === scrim && close() }, h("div", { class: "sheet", role: "dialog", "aria-label": title },
+    h("div", { class: "verdict" }, title), h("p", { class: "muted" }, body),
+    h("div", { style: "display:grid;gap:10px;margin-top:12px" }, h("button", { class: "hot wide big", onclick: () => { close(); onYes(); } }, yes), h("button", { class: "soft wide", onclick: close }, "Cancel"))));
+  document.body.append(scrim);
+}
+
+/* ================================================================ data */
+let lastJson = "", inflight = false;
+async function refresh(force) {
+  if (!S.code || !S.token) return render(true);
+  if (inflight && !force) return;
+  inflight = true;
+  try {
+    const t0 = Date.now();
+    const res = await fetch(`/api/state?code=${encodeURIComponent(S.code)}&token=${encodeURIComponent(S.token)}`);
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 401 || res.status === 404) { forget(); S.error = res.status === 404 ? "That game doesn't exist any more." : null; return render(true); }
+    if (!res.ok) return;
+    S.offset = data.now - (t0 + Date.now()) / 2;
+    const json = JSON.stringify(data, (k, v) => (k === "now" ? undefined : v));
+    const changed = json !== lastJson;
+    lastJson = json; S.view = data;
+    const prev = tick.states;
+    if (changed || force) render(force);
+    if (prev && S.view.round && S.view.round.status === "live") { const cur = (S.view.round.quests || []).map((q) => qstate(q)).join(); if (prev !== cur && cur.split(",").some((s, i) => s === "open" && prev.split(",")[i] === "upcoming")) { buzz([60, 60, 60]); toast("A new quest is open!"); } }
+  } catch (_) { /* offline: keep showing what we have */ }
+  finally { inflight = false; }
+}
+
+/* ================================================================ photo */
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error("That photo couldn't be read. Try another.")); i.src = url; });
+    const k = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.78);
+  } finally { URL.revokeObjectURL(url); }
+}
+
+async function send(q) {
+  if (S.busy || !S.photo) return;
+  S.busy = true;
+  const done = busy("The judge is looking…");
+  try {
+    const r = await api("/answer", { questId: q.id, image: S.photo, caption: S.caption });
+    if (r.status !== "judged") { toast(r.reason); S.photo = null; return; }
+    S.retry.delete(q.id); S.photo = null; S.caption = "";
+    showResult(q, r.answer, r.attemptsLeft);
+  } catch (e) { toast(e.message); }
+  finally { S.busy = false; done(); await refresh(true); }
+}
+
+function showResult(q, a, left) {
+  const title = { yes: "Nailed it!", partial: "Close enough", no: "Not quite" }[a.verdict];
+  const pts = h("div", { class: "pts" }, "+0");
+  const close = () => { scrim.remove(); render(true); };
+  const scrim = h("div", { class: "scrim", onclick: (e) => e.target === scrim && close() }, h("div", { class: "sheet", role: "dialog", "aria-label": title },
+    h("div", { class: "verdict" }, title), pts,
+    h("div", { class: "muted" }, a.timely ? "In the first half of the time: on track for the bonus" : "Answered late in the window, so no on-time bonus"),
+    h("div", { class: "say", style: "text-align:left" }, h("b", {}, narrator() + ": "), a.comment),
+    h("div", { style: "display:grid;gap:10px;margin-top:12px" },
+      h("button", { class: "wide big", onclick: close }, a.verdict === "yes" ? "Great" : "Keep this one"),
+      a.verdict !== "yes" && left > 0 ? h("button", { class: "soft wide", onclick: () => { S.retry.add(q.id); close(); } }, `Try another photo (${left} left)`) : null)));
+  document.body.append(scrim);
+  buzz(a.verdict === "yes" ? [40, 40, 90] : 30);
+  let n = 0; const goal = a.points;
+  const step = () => { n = Math.min(goal, n + 1); pts.textContent = "+" + n; if (n < goal) setTimeout(step, 45); };
+  step();
+}
+
+/* ================================================================ entry screens */
+function entryView() {
+  const name = h("input", { type: "text", id: "name", maxlength: 30, placeholder: "What should we call you?", autocomplete: "nickname" });
+  const code = h("input", { type: "text", id: "code", maxlength: 8, placeholder: "ABC123", autocapitalize: "characters", value: S.code || "" });
+  const joining = !!qs.get("g");
+  const go = async (create) => {
+    try {
+      const r = create ? await api("/groups", { name: name.value }) : await api("/join", { code: code.value.trim().toUpperCase(), name: name.value });
+      S.code = r.code; S.token = r.token; saveSession(r.code, r.token);
+      history.replaceState(null, "", `${location.pathname}?g=${r.code}${SLOT ? "&p=" + SLOT : ""}${create ? "#gm" : ""}`);
+      S.error = null; route(); await refresh(true);
+    } catch (e) { toast(e.message); }
+  };
+  return [h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, "Peekapoo"), h("div", { class: "sub" }, "Little photo quests, played together even when you're apart.")),
+    S.error ? h("div", { class: "say" }, S.error) : null,
+    h("div", { class: "card" }, h("h2", {}, joining ? `Join game ${S.code}` : "Play"),
+      h("label", { class: "f", for: "name" }, "Your name"), name,
+      joining ? null : [h("label", { class: "f", for: "code" }, "Game code (to join a friend's game)"), code],
+      h("div", { style: "display:grid;gap:10px;margin-top:16px" },
+        h("button", { class: "hot wide big", onclick: () => go(false) }, "Join the game"),
+        joining ? null : h("button", { class: "soft wide", onclick: () => go(true) }, "Or start a new game as game master")))];
+}
+
+/* ================================================================ play */
+function quests() { return (S.view.round && S.view.round.quests) || []; }
+function currentQuest() {
+  const a = S.view.myAnswers, open = quests().filter((q) => qstate(q) === "open");
+  return open.find((q) => !a[q.id]) || open.find((q) => S.retry.has(q.id)) || null;
+}
+function band() {
+  const r = S.view.round, a = S.view.myAnswers;
+  const mine = S.view.leaderboard.find((x) => x.playerId === S.view.me.id);
+  return h("div", { class: "band" },
+    h("div", { style: "display:flex;justify-content:space-between;align-items:baseline;gap:10px" }, h("h1", {}, (r.story && r.story.title) || "Today's hunt"), h("div", { class: "display", style: "font-size:22px;white-space:nowrap" }, `${mine ? mine.total : 0} pts`)),
+    h("div", { class: "sub" }, `Playing as ${S.view.me.name}`),
+    h("div", { class: "pips" }, (quests().length ? quests() : Array.from({ length: r.questCount }, () => ({}))).map((q) => h("div", { class: "pip " + (a[q.id] ? a[q.id].verdict : q.id && qstate(q) === "open" ? "open" : "") }))));
+}
+function questCard(q) {
+  const qsAll = quests(), i = qsAll.findIndex((x) => x.id === q.id), prev = S.view.myAnswers[q.id];
+  const card = h("div", { class: "card" }, h("div", { class: "kicker" }, `Quest ${i + 1} of ${qsAll.length} · ${TYPES[q.type]}`), h("div", { class: "quest" }, q.text),
+    h("div", { class: "timer" }, h("span", {}, "Closes in ", h("b", { class: "cd", "data-to": q.closesAt }, dur(q.closesAt - now()))), h("div", { class: "bar" }, h("i", { class: "cdbar", "data-from": q.opensAt, "data-to": q.closesAt }))));
+  if (q.type === "wild") card.append(h("div", { class: "say" }, h("b", {}, "Wild card: "), "anything goes if you can explain it. Say why it counts in the caption."));
+  if (S.photo) {
+    card.append(h("img", { class: "preview", src: S.photo, alt: "Your photo" }),
+      h("div", { style: "margin-top:12px" }, h("input", { type: "text", id: "caption", maxlength: 80, value: S.caption, placeholder: q.type === "wild" ? "Why does this count?" : "Add a caption (optional)", oninput: (e) => (S.caption = e.target.value) })),
+      h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "soft", onclick: () => { S.photo = null; render(true); } }, "Retake"), h("button", { class: "hot", onclick: () => send(q) }, "Send to the judge")));
+  } else {
+    const input = h("input", { type: "file", accept: "image/*", capture: "environment", "aria-label": "Take a photo", onchange: async (e) => { const f = e.target.files && e.target.files[0]; if (!f) return; try { S.photo = await shrink(f); render(true); } catch (err) { toast(err.message); } } });
+    card.append(h("label", { class: "btn hot wide big cam" }, svg(CAMERA), isPhone ? "Open camera" : "Add a photo", input));
+    if (!isPhone) card.append(h("div", { class: "muted center", style: "margin-top:8px" }, "On a laptop this picks a file. On a phone it opens the camera."));
+    if (prev) card.append(h("div", { class: "muted center", style: "margin-top:8px" }, `Try ${prev.attempts + 1} of ${S.view.maxAttempts}. Best so far: ${prev.points} pts`));
+  }
+  return card;
+}
+function restingCard() {
+  const qsAll = quests(), a = S.view.myAnswers;
+  const next = qsAll.filter((q) => qstate(q) === "upcoming").sort((x, y) => x.opensAt - y.opensAt)[0];
+  const open = qsAll.filter((q) => qstate(q) === "open");
+  const last = [...qsAll].reverse().find((q) => a[q.id]);
+  const card = h("div", { class: "card center" });
+  if (last) {
+    const x = a[last.id];
+    card.append(h("div", { class: "kicker" }, "Your last answer"), h("div", { class: "display", style: "font-size:22px;margin:4px 0 10px" }, last.text),
+      x.photo ? h("img", { class: "thumb", src: x.photo, alt: "" }) : null, h("div", { class: "say", style: "text-align:left" }, h("b", {}, narrator() + ": "), x.comment),
+      x.verdict !== "yes" && qstate(last) === "open" && x.attempts < S.view.maxAttempts ? h("button", { class: "soft wide", onclick: () => { S.retry.add(last.id); render(true); } }, `Try another photo (${S.view.maxAttempts - x.attempts} left)`) : null);
+  }
+  if (next) card.append(h("h2", { style: "margin-top:16px" }, "Next quest in"), h("div", { class: "display cd", "data-to": next.opensAt, style: "font-size:44px" }, dur(next.opensAt - now())), h("div", { class: "muted" }, "It opens for everyone at once."));
+  else if (!open.length) card.append(h("h2", { style: "margin-top:16px" }, "That's every quest"), h("div", { class: "muted" }, S.view.round.mode === "anytime" ? "You're done. Others may still be playing. Photos are revealed when the game master ends the game." : "The game master reveals everyone's photos next. You'll see them here."));
+  else card.append(h("h2", { style: "margin-top:16px" }, "All caught up"), h("div", { class: "muted" }, "Wait for the others, or try a better photo while the quest is open."));
+  return card;
+}
+function boardTable(rows, n, final) {
+  return h("table", {}, rows.map((r, i) => h("tr", { class: r.playerId === S.view.me.id ? "me" : "" }, h("td", { class: "n" }, i + 1),
+    h("td", {}, h("b", {}, r.name + (r.playerId === S.view.me.id ? " (you)" : "")), h("div", { class: "muted" }, final ? `${r.match} found · ${r.bonus} on-time · ${r.votes} votes` : `${r.answered} of ${n} quests`)),
+    h("td", { class: "p" }, r.total))));
+}
+function liveBoard() {
+  const r = S.view.round, rows = S.view.leaderboard;
+  const waiting = S.view.players.filter((p) => !rows.some((x) => x.playerId === p.id));
+  return h("div", { class: "card" }, h("div", { style: "display:flex;justify-content:space-between;align-items:baseline" }, h("h2", {}, "Leaderboard"), h("a", { href: "#scores", class: "muted" }, "All games")),
+    rows.length ? boardTable(rows, r.questCount, false) : h("p", { class: "muted" }, "No answers yet. Be the first!"),
+    waiting.length ? h("div", { class: "muted", style: "margin-top:10px" }, `Not answered yet: ${waiting.map((p) => p.name).join(", ")}`) : null,
+    h("div", { class: "muted", style: "margin-top:6px" }, "Photos stay hidden until the reveal. Votes add points after it."));
+}
+function startRunCard() {
+  const r = S.view.round;
+  return h("div", { class: "card center" }, h("div", { class: "kicker" }, "Play any time"), h("div", { class: "quest", style: "font-size:28px" }, "Ready when you are"),
+    h("p", { class: "muted" }, `${r.questCount} quests. The first opens as soon as you start, and each has its own timer. You land on the same leaderboard as everyone else.`),
+    h("button", { class: "hot wide big", onclick: () => act("/run", {}) }, "Start my run"));
+}
+function waitingView() {
+  const v = S.view, gm = v.me.isGm;
+  return [h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, gm ? "Ready to start?" : "Waiting for the game to start"), h("div", { class: "sub" }, gm ? "Set up the quests and press start." : `You're in, ${v.me.name}. The first quest appears here when the game master starts.`)),
+    gm ? h("div", { class: "card center" }, h("a", { class: "btn hot wide big", href: "#gm" }, "Set up and start a game")) : null,
+    inviteCard(),
+    h("div", { class: "card" }, h("h2", {}, `Joined · ${v.players.length}`), h("div", { class: "people" }, v.players.map((p) => h("span", { class: "person" }, p.name + (p.id === v.me.id ? " (you)" : "") + (p.isGm ? " · game master" : ""))))),
+    h("div", { class: "card" }, h("h2", {}, "How it works"),
+      h("p", {}, "1. Quests open one at a time. Each asks for a photo of something near you."),
+      h("p", {}, "2. Snap it before the timer runs out. The judge scores it: 10 for a clear match, 5 for close."),
+      h("p", { style: "margin-bottom:0" }, "3. At the end everyone's photos are revealed and you vote for favourites. Answer every quest in the first half of its time for a bonus."))];
+}
+function inviteCard() {
+  return h("div", { class: "card center" }, h("div", { class: "muted" }, "Game code"), h("div", { class: "code" }, S.code),
+    h("button", { class: "soft wide", style: "margin-top:10px", onclick: async () => { try { if (navigator.share && isPhone) await navigator.share({ title: "Play Peekapoo with me", url: link() }); else { await navigator.clipboard.writeText(link()); toast("Link copied"); } } catch (_) {} } }, "Invite someone"));
+}
+function revealView() {
+  const v = S.view, r = v.round;
+  const out = [h("div", { class: "band" }, h("h1", {}, "The reveal"), h("div", { class: "sub" }, `${narrator()}: here's what everyone found. Vote for your favourite on each quest.`)),
+    h("div", { class: "card" }, h("div", { style: "display:flex;justify-content:space-between;align-items:baseline" }, h("h2", {}, "Leaderboard"), h("a", { href: "#scores", class: "muted" }, "All games")), boardTable(v.leaderboard, r.questCount, true))];
+  v.reveal.forEach((q, i) => {
+    const card = h("div", { class: "card" }, h("div", { class: "kicker" }, `Quest ${i + 1}`), h("div", { class: "display", style: "font-size:24px" }, q.text));
+    if (!q.entries.length) card.append(h("p", { class: "muted" }, "Nobody answered this one."));
+    for (const e of q.entries) {
+      const mine = e.playerId === v.me.id, voted = v.myVotes[q.questId] === e.playerId;
+      card.append(h("div", { class: "entry" },
+        e.photo ? h("img", { class: "thumb", src: e.photo, alt: `${e.name}'s photo`, loading: "lazy" }) : h("div", { class: "thumb muted", style: "display:grid;place-items:center" }, "Photo kept private"),
+        h("div", { class: "who" }, h("b", {}, e.name + (mine ? " (you)" : "")), h("span", {}, e.votes ? h("span", { class: "chip", style: "margin-right:6px" }, `${e.votes} ♥`) : null, h("span", { class: "chip " + e.verdict }, `${e.verdict === "yes" ? "Match" : e.verdict === "partial" ? "Close" : "Miss"} · ${e.points}`))),
+        e.caption ? h("div", { class: "muted" }, `“${e.caption}”`) : null,
+        h("div", { class: "say" }, h("b", {}, narrator() + ": "), e.comment),
+        mine ? null : h("button", { class: "small " + (voted ? "voted" : "soft"), onclick: () => act("/vote", { questId: q.questId, targetId: voted ? null : e.playerId }) }, voted ? "Your favourite ♥" : "Favourite")));
+    }
+    out.push(card);
+  });
+  if (v.me.isGm) out.push(h("a", { class: "btn wide", href: "#gm" }, "Start another game"));
+  return out;
+}
+function playView() {
+  const v = S.view, r = v.round;
+  if (!r || r.status === "ended") return waitingView();
+  if (r.status === "revealed") return revealView();
+  const intro = r.story && r.story.intro ? h("div", { class: "say", style: "margin-top:16px" }, h("b", {}, narrator() + ": "), r.story.intro) : null;
+  if (r.mode === "anytime" && !r.myRunStartedAt) return [band(), intro, startRunCard(), liveBoard()];
+  const q = currentQuest();
+  return [band(), intro, q ? questCard(q) : restingCard(), liveBoard()];
+}
+
+/* ================================================================ scores */
+function scoresView() {
+  const v = S.view, r = v.round;
+  const when = (t) => new Date(t).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const out = [h("div", { class: "band" }, h("h1", {}, "Scores"), h("div", { class: "sub" }, "Every game keeps its own leaderboard."))];
+  if (r && r.status === "live") out.push(h("div", { class: "card" }, h("div", { class: "kicker" }, "Playing now"), h("div", { class: "display", style: "font-size:24px" }, (r.story && r.story.title) || "This game"),
+    h("div", { class: "muted", style: "margin-bottom:6px" }, `${when(r.startedAt)} · ${r.mode === "anytime" ? "any time" : "together"}`), v.leaderboard.length ? boardTable(v.leaderboard, r.questCount, false) : h("p", { class: "muted" }, "No answers yet.")));
+  if (!v.history.length && !(r && r.status === "live")) out.push(h("div", { class: "card center muted" }, "No games yet. Scores show up here once a game starts."));
+  for (const x of v.history) out.push(h("div", { class: "card" }, h("div", { class: "kicker" }, x.leaderboard[0] ? `Won by ${x.leaderboard[0].name}` : "No answers"),
+    h("div", { class: "display", style: "font-size:22px" }, x.title || "Untitled game"),
+    h("div", { class: "muted", style: "margin-bottom:6px" }, `${when(x.startedAt)} · ${x.questCount} quests · ${x.mode === "anytime" ? "any time" : "together"}${x.status === "ended" ? " · no reveal" : ""}`),
+    x.leaderboard.length ? boardTable(x.leaderboard, x.questCount, x.status === "revealed") : null));
+  return out;
+}
+
+/* ================================================================ game master */
+function freshDraft(preset = "quick", keep) {
+  const used = new Set();
+  return { mode: (keep && keep.mode) || "together", story: (keep && keep.story) || { title: "", narrator: "", intro: "" },
+    quests: PRESETS[preset][2].map(([after, open, type]) => { let t; do t = pick(BANK[type]); while (used.has(t)); used.add(t); return { after, open, type, text: t }; }) };
+}
+function draft() { if (!S.draft) S.draft = JSON.parse(JSON.stringify(S.view.setup || freshDraft())); return S.draft; }
+function playersCard() {
+  const v = S.view, others = v.players.filter((p) => !p.isGm);
+  return h("div", { class: "card" }, h("h2", {}, `Players · ${v.players.length}`), h("div", { class: "people" }, v.players.map((p) => h("span", { class: "person" }, p.name))),
+    h("p", { class: "muted", style: "margin:12px 0 8px" }, "Test players join, answer each quest at a random moment and vote at the reveal, so you can see a full game on your own."),
+    h("div", { class: "row" }, h("button", { class: "soft small", onclick: () => act("/bots", { count: 2 }, "Two test players joined") }, "Add 2 test players"),
+      others.length ? h("button", { class: "soft small", onclick: () => ask("Remove everyone else?", "Everyone but you leaves this game. Past scores stay.", "Remove", () => act("/remove-players", {}, "Removed")) }, "Remove everyone else") : null));
+}
+function setupView() {
+  const d = draft();
+  const field = (id, label, value, set, a = {}) => [h("label", { class: "f", for: id }, label), a.rows ? h("textarea", { id, rows: a.rows, maxlength: a.maxlength, placeholder: a.placeholder, oninput: (e) => set(e.target.value) }, value) : h("input", { id, type: a.type || "text", value, ...a, oninput: (e) => set(e.target.value) })];
+  return [h("div", { class: "band" }, h("h1", {}, "Set up a game"), h("div", { class: "sub" }, "Pick quests and timing, then start. Players see the first quest right away.")),
+    inviteCard(),
+    h("div", { class: "card" }, h("h2", {}, "Start from"), h("div", { style: "display:grid;gap:8px;margin-top:10px" }, Object.entries(PRESETS).map(([k, p]) =>
+      h("button", { class: "soft wide", style: "justify-content:space-between", onclick: () => { S.draft = freshDraft(k, d); render(true); } }, h("span", {}, p[0]), h("span", { class: "muted" }, p[1]))))),
+    h("div", { class: "card" }, h("h2", {}, "How people play"), h("div", { style: "display:grid;gap:8px;margin-top:10px" }, [["together", "Together", "Quests open at the same time for everyone"], ["anytime", "Any time", "Each player starts their own run when they like"]].map(([k, t, hint]) =>
+      h("button", { class: d.mode === k ? "wide" : "soft wide", style: "justify-content:space-between;text-align:left", "aria-pressed": String(d.mode === k), onclick: () => { d.mode = k; render(true); } }, h("span", {}, t), h("span", { style: "font-weight:400;font-size:14px;opacity:.85;max-width:62%" }, hint))))),
+    h("div", { class: "card" }, h("h2", {}, "Quests"), d.mode === "anytime" ? h("p", { class: "muted", style: "margin:4px 0 0" }, "Times count from when each player presses start.") : null,
+      d.quests.map((q, i) => h("div", { class: "qedit" },
+        h("div", { class: "head" }, h("b", {}, `Quest ${i + 1}`), h("div", { style: "display:flex;gap:6px" },
+          h("button", { class: "soft small", onclick: () => { q.text = pick(BANK[q.type].filter((t) => t !== q.text)); render(true); } }, "Shuffle"),
+          d.quests.length > 1 ? h("button", { class: "soft small", onclick: () => { d.quests.splice(i, 1); render(true); } }, "Remove") : null)),
+        field(`q${i}t`, "Find…", q.text, (x) => (q.text = x), { maxlength: 60 }),
+        h("label", { class: "f", for: `q${i}k` }, "Kind"), h("select", { id: `q${i}k`, onchange: (e) => (q.type = e.target.value) }, Object.entries(TYPES).map(([k, t]) => h("option", { value: k, selected: k === q.type }, t))),
+        h("div", { class: "row" }, h("div", {}, field(`q${i}a`, "Opens after (min)", q.after, (x) => (q.after = Math.max(0, Number(x) || 0)), { type: "number", min: 0, inputmode: "numeric" })),
+          h("div", {}, field(`q${i}o`, "Open for (min)", q.open, (x) => (q.open = Math.max(1, Number(x) || 1)), { type: "number", min: 1, inputmode: "numeric" }))))),
+      d.quests.length < 6 ? h("button", { class: "soft wide", onclick: () => { const l = d.quests[d.quests.length - 1]; d.quests.push({ after: l.after + Math.max(1, Math.round(l.open / 2)), open: l.open, type: "object", text: pick(BANK.object) }); render(true); } }, "Add a quest") : null),
+    h("div", { class: "card" }, h("h2", {}, "Story (optional)"),
+      field("st", "Game title", d.story.title, (x) => (d.story.title = x), { maxlength: 60, placeholder: "Cinderella's lost slipper" }),
+      field("sn", "Narrator", d.story.narrator, (x) => (d.story.narrator = x), { maxlength: 40, placeholder: "Fairy Godmother" }),
+      field("si", "Opening line", d.story.intro, (x) => (d.story.intro = x), { maxlength: 300, rows: 2, placeholder: "Help me find what Cinderella left behind!" })),
+    playersCard(),
+    h("button", { class: "hot wide big", onclick: async () => { const r = await act("/start", { setup: d }, "Game started"); if (r) { S.draft = null; location.hash = "#play"; } } }, "Start the game")];
+}
+function controlView() {
+  const v = S.view, r = v.round, ids = v.players;
+  const head = h("div", { class: "band" }, h("h1", {}, "Game in progress"), h("div", { class: "sub" }, `${r.mode === "anytime" ? "Any time" : "Together"} · ${ids.length} players`));
+  const end = [h("button", { class: "hot wide", onclick: () => act("/control", { action: "reveal" }, "Revealed") }, "End and reveal everyone's photos"),
+    h("button", { class: "soft wide", onclick: () => ask("End without a reveal?", "The game stops and its scores go to the Scores page. Nobody sees the photos.", "End game", () => act("/control", { action: "end" }, "Game ended")) }, "End without a reveal")];
+  const qlist = r.mode === "anytime"
+    ? h("div", { class: "status" }, (S.view.setup ? S.view.setup.quests : []).flatMap((q, i) => [h("div", {}, h("b", {}, q.text), h("div", { class: "muted" }, `${q.after} min into a run, open ${q.open} min`)), h("div", {}, "")]))
+    : h("div", { class: "status" }, r.quests.flatMap((q) => { const st = qstate(q); return [h("div", {}, h("span", { class: "dot " + st }), h("b", {}, q.text),
+        h("div", { class: "muted" }, st === "upcoming" ? h("span", {}, "Opens in ", h("span", { class: "cd", "data-to": q.opensAt }, dur(q.opensAt - now()))) : st === "open" ? h("span", {}, "Open, closes in ", h("span", { class: "cd", "data-to": q.closesAt }, dur(q.closesAt - now()))) : "Closed")), h("div", {}, "")]; }));
+  const next = r.mode !== "anytime" && r.quests.some((q) => qstate(q) === "upcoming");
+  const open = r.mode !== "anytime" && r.quests.some((q) => qstate(q) === "open");
+  return [head,
+    h("div", { class: "card" }, h("h2", {}, "Quests"), r.mode === "anytime" ? h("p", { class: "muted" }, `${(v.started || []).length} of ${ids.length} have started their run.`) : null, h("div", { style: "margin-top:10px" }, qlist),
+      h("div", { style: "display:grid;gap:10px;margin-top:14px" }, next ? h("button", { class: "wide", onclick: () => act("/control", { action: "openNext" }, "Next quest is open") }, "Open the next quest now") : null,
+        open ? h("button", { class: "soft wide", onclick: () => act("/control", { action: "closeOpen" }, "Closed") }, "Close the open quest now") : null)),
+    h("div", { class: "card" }, h("h2", {}, "Leaderboard"), v.leaderboard.length ? boardTable(v.leaderboard, r.questCount, false) : h("p", { class: "muted" }, "No answers yet.")),
+    playersCard(),
+    h("div", { class: "card", style: "display:grid;gap:10px" }, end),
+    h("a", { class: "btn soft wide", href: "#play" }, "Play along")];
+}
+function gmView() {
+  if (!S.view.me.isGm) return [h("div", { class: "card center" }, h("h2", {}, "Only the game master can open this page"), h("a", { class: "btn wide", style: "margin-top:12px", href: "#play" }, "Back to the game"))];
+  return S.view.round && S.view.round.status === "live" ? controlView() : setupView();
+}
+
+/* ================================================================ render */
+function renderNav() {
+  const v = S.view;
+  nav.replaceChildren();
+  if (!v) return;
+  const tab = (hash, label) => h("a", { href: hash, "aria-current": S.route === hash.slice(1) ? "page" : false }, label);
+  nav.append(tab("#play", "Play"), tab("#scores", "Scores"), v.me.isGm ? tab("#gm", "Game master") : null,
+    v.me.isGm ? null : h("button", { onclick: () => ask("Leave this game?", "You can join again with the code.", "Leave", async () => { try { await api("/leave", {}); } catch (_) {} forget(); render(true); }) }, "Leave"));
+}
+function render(force) {
+  const a = document.activeElement;
+  if (!force && a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+  renderNav();
+  const view = !S.token || !S.view ? (S.token ? [h("div", { class: "card center muted", style: "margin-top:40px" }, "Loading the game…")] : entryView())
+    : S.route === "gm" ? gmView() : S.route === "scores" ? scoresView() : playView();
+  const y = scrollY;
+  app.replaceChildren(...[].concat(view).filter(Boolean));
+  if (!force) scrollTo(0, y);
+  tick();
+}
+function tick() {
+  const t = now();
+  for (const el of document.querySelectorAll(".cd")) el.textContent = dur(Number(el.dataset.to) - t);
+  for (const el of document.querySelectorAll(".cdbar")) { const f = Number(el.dataset.from), to = Number(el.dataset.to); el.style.width = Math.max(0, Math.min(100, 100 * (to - t) / (to - f))) + "%"; }
+  if (S.view && S.view.round) {
+    const cur = quests().map((q) => qstate(q, t)).join();
+    if (tick.states !== undefined && cur !== tick.states) { tick.states = cur; render(); refresh(); return; }
+    tick.states = cur;
+  }
+}
+function route() { const h = location.hash.slice(1); S.route = h === "gm" || h === "scores" ? h : "play"; render(true); scrollTo(0, 0); }
+addEventListener("hashchange", route);
+addEventListener("focusout", () => setTimeout(() => render(), 60));
+setInterval(tick, 1000);
+setInterval(() => { if (!document.hidden) refresh(); }, 2500);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+route();
+refresh(true);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+# Peekapoo on AWS
+
+The playable game: a public page anyone can open with a link, no accounts.
+
+    CloudFront ─┬─ /        S3 (web/index.html)
+                └─ /api/*   API Gateway ─ Lambda ─┬─ DynamoDB  (games, players, answers, votes)
+                                                  ├─ S3        (photos, private, 90-day expiry)
+                                                  └─ Bedrock   (the photo judge, optional)
+
+All commands run from this `game/` folder (Node 22).
+
+## Play locally (no AWS needed)
+
+    npm install
+    npm run dev                 # http://localhost:3000, and a Wi-Fi address for your phone
+
+- Edit `web/index.html` and refresh. Edits to `src/*.ts` restart the server by themselves; games survive restarts (they live in `.dev-data/`, delete it to start over).
+- Two players in one browser: open `http://localhost:3000/?p=2` in a second tab (any `p` value is a separate person).
+- Or press **Add 2 test players** on the game master page: they join, answer each quest 5 to 60 seconds after it opens and vote at the reveal.
+- The judge is a mock that accepts every photo (caption `!no`, `!partial`, `!retake` to see other outcomes). For the real judge locally: `ANTHROPIC_API_KEY=... npm run dev`, or `AWS_PROFILE=x JUDGE_MODEL_ID=<bedrock model id> npm run dev`.
+- On your phone, open the Wi-Fi address the server prints. The photo button opens the camera there.
+
+## Deploy to an AWS account
+
+Once per account and region:
+
+    npm run bootstrap -- --profile my-aws
+
+Then, any time:
+
+    npm run deploy -- --profile my-aws                       # prints Url = https://xxxx.cloudfront.net
+    npm run deploy:fast -- --profile my-aws                  # Lambda or page change only, about 20 seconds
+    npm run deploy -- --profile other -c stage=test          # a second copy (Peekapoo-test) in any account
+    npm run destroy -- --profile my-aws                      # removes everything, including games and photos
+
+The first deploy takes a few minutes (CloudFront). Region comes from the profile.
+
+### Real photo judge
+
+1. In the Bedrock console for that region, turn on access to a Claude model that accepts images.
+2. Copy its model id (or inference profile id) and deploy with it:
+
+       npm run deploy -- --profile my-aws -c judgeModel=<model id>
+
+Without it the deployed game uses the mock judge. If a Bedrock call fails, the photo counts and the player sees "The judge is napping".
+
+## Before real players depend on it
+
+- The table and buckets are deleted with the stack (`RemovalPolicy.DESTROY`); switch to `RETAIN` in `infra/app.ts`.
+- Anyone with a game code can join that game. There are no accounts; a player's token lives in their browser.
+- API Gateway is throttled to 20 requests a second (burst 40); each open page polls every 2.5 seconds, so that is roughly 50 players at once.
+- Costs at family scale are pennies: everything is pay per request, and Bedrock is the only real cost (one call per photo).
+
+## Code
+
+- `src/core.ts`    game rules (scoring, windows, any-time runs, leaderboards, test players); pure
+- `src/api.ts`     every endpoint; the same code runs in Lambda and in `npm run dev`
+- `src/store.ts`   storage interface, plus in-memory and disk versions for dev
+- `src/aws.ts`     DynamoDB, S3 and Bedrock versions
+- `src/judge.ts`   judge prompt, mock judge, Anthropic API judge
+- `web/index.html` the whole page; polls `/api/state`
+- `infra/app.ts`   the CDK stack
+- `npm test` runs the game tests

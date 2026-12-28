@@ -1,0 +1,33 @@
+{
+  "name": "peekapoo-game",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/dev.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p .",
+    "synth": "cdk synth --app \"npx tsx infra/app.ts\"",
+    "deploy": "cdk deploy --app \"npx tsx infra/app.ts\" --require-approval never",
+    "deploy:fast": "cdk deploy --app \"npx tsx infra/app.ts\" --hotswap --require-approval never",
+    "destroy": "cdk destroy --app \"npx tsx infra/app.ts\"",
+    "bootstrap": "cdk bootstrap"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.700.0",
+    "@aws-sdk/client-dynamodb": "^3.700.0",
+    "@aws-sdk/client-s3": "^3.700.0",
+    "@aws-sdk/lib-dynamodb": "^3.700.0",
+    "@aws-sdk/s3-request-presigner": "^3.700.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "aws-cdk": "^2.170.0",
+    "aws-cdk-lib": "^2.170.0",
+    "constructs": "^10.4.0",
+    "esbuild": "^0.24.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}

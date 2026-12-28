@@ -1,0 +1,66 @@
+import { DynamoDBClient, ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
+import { DynamoDBDocumentClient, PutCommand, QueryCommand, DeleteCommand } from "@aws-sdk/lib-dynamodb";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import type { Item, KV, Photos } from "./store.js";
+import type { JudgeFn } from "./judge.js";
+import { JUDGE_PROMPT, judgeUserText, parseReply } from "./judge.js";
+
+export class DynamoKV implements KV {
+  private doc = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
+  constructor(private readonly table: string) {}
+  async list(pk: string): Promise<Item[]> {
+    const out: Item[] = [];
+    let start: Record<string, unknown> | undefined;
+    do {
+      const r = await this.doc.send(new QueryCommand({ TableName: this.table, KeyConditionExpression: "pk = :p", ExpressionAttributeValues: { ":p": pk }, ExclusiveStartKey: start, ConsistentRead: true }));
+      for (const i of r.Items ?? []) out.push({ sk: String(i["sk"]), data: (i["data"] ?? {}) as Record<string, unknown> });
+      start = r.LastEvaluatedKey;
+    } while (start);
+    return out;
+  }
+  async put(pk: string, sk: string, data: object) {
+    await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk, sk, data } }));
+  }
+  async create(pk: string, sk: string, data: object) {
+    try {
+      await this.doc.send(new PutCommand({ TableName: this.table, Item: { pk, sk, data }, ConditionExpression: "attribute_not_exists(pk)" }));
+      return true;
+    } catch (e) {
+      if (e instanceof ConditionalCheckFailedException) return false;
+      throw e;
+    }
+  }
+  async del(pk: string, sk: string) {
+    await this.doc.send(new DeleteCommand({ TableName: this.table, Key: { pk, sk } }));
+  }
+}
+
+export class S3Photos implements Photos {
+  private s3 = new S3Client({});
+  constructor(private readonly bucket: string) {}
+  async put(key: string, bytes: Buffer, contentType: string) {
+    await this.s3.send(new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: bytes, ContentType: contentType }));
+  }
+  async get(key: string) {
+    return { url: await getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: 3600 }) };
+  }
+}
+
+/** The vision judge on Amazon Bedrock. The model id must be one your account has access to. */
+export function bedrockJudge(modelId: string): JudgeFn {
+  const client = new BedrockRuntimeClient({});
+  return async ({ quest, caption, jpeg }) => {
+    const r = await client.send(
+      new ConverseCommand({
+        modelId,
+        system: [{ text: JUDGE_PROMPT }],
+        messages: [{ role: "user", content: [{ image: { format: "jpeg", source: { bytes: jpeg } } }, { text: judgeUserText(quest, caption) }] }],
+        inferenceConfig: { maxTokens: 300, temperature: 0.2 },
+      }),
+    );
+    const text = (r.output?.message?.content ?? []).map((c) => ("text" in c ? c.text : "")).join("");
+    return { ...parseReply(text), judge: "bedrock" };
+  };
+}
