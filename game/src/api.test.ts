@@ -271,5 +271,34 @@ describe("hosted game", () => {
     await call("/players/remove", { code: gm.code, token: gm.token, playerId: added.playerId });
     expect((await state(gm.code, gm.token)).gmPlayers.map((p: any) => p.name)).toEqual(["Chris"]);
   });
+
+  it("texts everyone when any game starts, and on the game master's reminder button", async () => {
+    const { call, advance, notifier } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    await call("/me", { code: gm.code, token: ya.token, phone: "+16045550111" });
+    await call("/me", { code: gm.code, token: gm.token, phone: "+16045550100" });
+    await expect(call("/start", { code: gm.code, token: gm.token, setup: SETUP() }).then(() => call("/notify-now", { code: gm.code, token: gm.token }))).rejects.toThrow("No reminders are set up");
+    expect(notifier.sent).toHaveLength(0);
+
+    await call("/daily", { code: gm.code, token: gm.token, siteUrl: "https://x.net", daily: { enabled: false, startMinute: 480, endMinute: 1260, timezone: "UTC", sms: true } });
+    const started = await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    expect(started.notified).toEqual(["Texts: 2 sent"]);
+    expect(notifier.sent[0]!.text).toContain("a new game is on: \"Test\", 2 quests");
+
+    // The reminder skips people who've already answered everything.
+    await call("/answer", { code: gm.code, token: gm.token, questId: "q0", image: JPEG });
+    advance(2);
+    await call("/answer", { code: gm.code, token: gm.token, questId: "q1", image: JPEG });
+    notifier.sent = [];
+    const r = await call("/notify-now", { code: gm.code, token: gm.token });
+    expect(r.results).toEqual(["Texts: 1 sent"]);
+    expect(notifier.sent.map((n) => n.to)).toEqual(["+16045550111"]);
+    expect(notifier.sent[0]!.text).toContain("Reminder:");
+    await expect(call("/notify-now", { code: gm.code, token: gm.token })).rejects.toThrow("Wait a couple of minutes");
+    advance(3);
+    expect((await call("/notify-now", { code: gm.code, token: gm.token })).sent).toBe(1);
+    await expect(call("/notify-now", { code: gm.code, token: ya.token })).rejects.toThrow("Only the game master");
+  });
 });
 

@@ -69,6 +69,8 @@ export interface GroupMeta {
   daily?: DailySettings;
   /** The page's address, saved from the game master's browser, for links in notifications. */
   siteUrl?: string;
+  /** When the game master last pressed "send a reminder now". */
+  lastRemindAt?: number;
 }
 export interface Player {
   id: string;

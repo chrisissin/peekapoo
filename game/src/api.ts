@@ -109,6 +109,7 @@ export class Api {
       case "/control": return { status: 200, json: await this.control(code, token, str(body["action"])) };
       case "/daily": return { status: 200, json: await this.setDaily(code, token, body["daily"], str(body["siteUrl"])) };
       case "/notify-test": return { status: 200, json: await this.notifyTest(code, token) };
+      case "/notify-now": return { status: 200, json: await this.notifyNow(code, token) };
       case "/run": return { status: 200, json: await this.startRun(code, token) };
       case "/answer": return { status: 200, json: await this.answer(code, token, str(body["questId"]), body["image"], body["caption"]) };
       case "/vote": return { status: 200, json: await this.vote(code, token, str(body["questId"]), body["targetId"]) };
@@ -449,7 +450,8 @@ export class Api {
     await this.d.store.putRound(code, round);
     await this.d.store.putMeta({ ...g.meta, roundId: round.id, setup });
     await this.ev(g, "round_start", null, round.id, { auto: false, quests: round.quests.length });
-    return { ok: true, roundId: round.id };
+    const notified = await this.notifyRound({ ...g, meta: { ...g.meta, roundId: round.id } }, round, "start");
+    return { ok: true, roundId: round.id, notified: notified.results };
   }
 
   async control(code: string, token: string, action: string) {
@@ -549,38 +551,68 @@ export class Api {
     if (cur && cur.status === "live") await this.d.store.putRound(code, { ...cur, status: cur.id.startsWith("d") ? "revealed" : "ended", endedAt: t });
     await this.d.store.putMeta({ ...g.meta, roundId: rid });
     await this.ev(g, "round_start", null, rid, { auto: true, type: pick.type });
-    await this.notifyDaily(g, round, daily.endMinute);
+    await this.notifyRound(g, round, "auto");
   }
 
-  private async notifyDaily(g: GroupData, r: Round, endMinute: number) {
+  /** Texts and posts that a game is open. Used when any game starts, and by the game master's "remind now" button. */
+  private async notifyRound(g: GroupData, r: Round, how: "auto" | "start" | "manual") {
     const daily = g.meta.daily ?? DEFAULT_DAILY;
-    const q = r.quests[0];
-    if (!q) return;
-    const msg = (src: string) => `Peekapoo: today's quest is "${q.text}". Snap it before ${hhmm(endMinute)}: ${this.link(g, src)}`;
+    const tz = this.tz(g);
+    const first = r.quests[0];
+    if (!first) return { sent: 0, failed: 0, results: [] as string[] };
+    const closes = hhmm(localParts(Math.max(...r.quests.map((q) => q.closesAt)), tz).minute);
+    const what = r.quests.length === 1 ? `today's quest is "${first.text}"` : `a new game is on: ${r.story.title ? `"${r.story.title}", ` : ""}${r.quests.length} quests`;
+    const lead = how === "manual" ? "Reminder: " : "";
+    const msg = (src: string) => `Peekapoo: ${lead}${what}. Play before ${closes}: ${this.link(g, src)}`;
     let sent = 0, failed = 0;
+    const results: string[] = [];
     if (daily.slackWebhook) {
       try {
         await this.d.notifier.slack(daily.slackWebhook, msg("slack"));
         sent++;
+        results.push("Slack: posted");
       } catch (e) {
         failed++;
-        console.warn("slack failed", e);
+        results.push(`Slack: failed (${(e as Error).message})`);
       }
     }
     if (daily.sms) {
+      let texted = 0, textFailed = 0;
       for (const p of g.players) {
         if (!p.phone || p.bot) continue;
+        // On a reminder, skip people who already answered everything.
+        if (how === "manual" && r.quests.every((q) => g.answers.some((a) => a.roundId === r.id && a.playerId === p.id && a.questId === q.id))) continue;
         try {
-          const text = p.claim ? `Peekapoo: today's quest is "${q.text}". Join here and pick a PIN: ${this.inviteLink(g, p, "", "sms")} Reply STOP to opt out.` : msg("sms") + " Reply STOP to opt out.";
+          const text = p.claim ? `Peekapoo: ${lead}${what}. Join here and pick a PIN: ${this.inviteLink(g, p, "", "sms")} Reply STOP to opt out.` : msg("sms") + " Reply STOP to opt out.";
           await this.d.notifier.sms(p.phone, text);
-          sent++;
+          texted++;
         } catch (e) {
-          failed++;
+          textFailed++;
           console.warn("sms failed", e);
         }
       }
+      sent += texted;
+      failed += textFailed;
+      results.push(`Texts: ${texted} sent${textFailed ? `, ${textFailed} failed (check the SNS sandbox numbers)` : ""}`);
     }
-    if (sent || failed) await this.ev(g, "notify", null, r.id, { sent, failed });
+    if (sent || failed) await this.ev(g, "notify", null, r.id, { sent, failed, how });
+    return { sent, failed, results };
+  }
+
+  private static REMIND_COOLDOWN_MS = 2 * 60_000;
+  /** The game master's "send a reminder now" button. */
+  async notifyNow(code: string, token: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const r = this.live(g);
+    const daily = g.meta.daily ?? DEFAULT_DAILY;
+    if (!daily.slackWebhook && !daily.sms) throw new GameError("No reminders are set up yet: paste a Slack webhook URL or tick Text players in the Daily game card, then press Save");
+    const t = this.now();
+    if (g.meta.lastRemindAt && t - g.meta.lastRemindAt < Api.REMIND_COOLDOWN_MS) throw new GameError("A reminder just went out. Wait a couple of minutes before sending another.", 429);
+    await this.d.store.putMeta({ ...g.meta, lastRemindAt: t });
+    const out = await this.notifyRound(g, r, "manual");
+    if (!out.results.length) throw new GameError("Nobody to remind: no one has a mobile number yet, and Slack isn't set up");
+    return out;
   }
 
   /* ------------------------------------------------------------ playing */
@@ -818,7 +850,7 @@ export class Api {
       daily: { enabled: daily.enabled, startMinute: daily.startMinute, endMinute: daily.endMinute, timezone: daily.timezone },
       setup: isGm ? g.meta.setup : undefined,
       gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, joined: !!p.pinHash, invited: !!p.claim })) : undefined,
-      gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length } : undefined,
+      gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length, lastRemindAt: g.meta.lastRemindAt ?? null } : undefined,
       maxAttempts: MAX_ATTEMPTS,
     };
   }

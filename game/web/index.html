@@ -602,7 +602,8 @@ function dailyCard() {
     h("div", { class: "row" }, h("div", {}, h("label", { class: "f", for: "d-start" }, "Opens at"), h("input", { type: "time", id: "d-start", value: f.start, oninput: set("start") })),
       h("div", {}, h("label", { class: "f", for: "d-end" }, "Closes and reveals at"), h("input", { type: "time", id: "d-end", value: f.end, oninput: set("end") }))),
     h("label", { class: "f", for: "d-tz" }, "Time zone"), h("input", { type: "text", id: "d-tz", value: f.timezone, oninput: set("timezone") }),
-    h("h2", { style: "margin-top:18px" }, "Tell players when it opens"),
+    h("h2", { style: "margin-top:18px" }, "Tell players when a game opens"),
+    h("p", { class: "muted", style: "margin:4px 0 0" }, "Sent once when each game starts, the daily one and any you start yourself. You can also send a reminder during a game."),
     h("label", { class: "f", for: "d-slack" }, f.slackSet ? "Slack: a webhook is saved. Paste a new one to replace it, or clear below." : "Slack incoming webhook URL (optional)"),
     h("input", { type: "text", id: "d-slack", value: f.slack, placeholder: "https://hooks.slack.com/services/…", oninput: set("slack") }),
     f.slackSet ? h("button", { class: "soft small", style: "margin-top:6px", onclick: () => { f.slackSet = false; f.slack = ""; render(true); } }, "Stop posting to Slack") : null,
@@ -686,7 +687,22 @@ function setupView() {
       field("sn", "Narrator", d.story.narrator, (x) => (d.story.narrator = x), { maxlength: 40, placeholder: "Fairy Godmother" }),
       field("si", "Opening line", d.story.intro, (x) => (d.story.intro = x), { maxlength: 300, rows: 2, placeholder: "Help me find what Cinderella left behind!" })),
     playersCard(),
-    h("button", { class: "hot wide big", onclick: async () => { const r = await act("/start", { setup: d }, "Game started"); if (r) { S.draft = null; location.hash = "#play"; } } }, "Start the game")];
+    h("button", { class: "hot wide big", onclick: async () => { const r = await act("/start", { setup: d }, "Game started"); if (r) { S.draft = null; if (r.notified && r.notified.length) setTimeout(() => toast("Reminder sent · " + r.notified.join(" · ")), 900); location.hash = "#play"; } } }, "Start the game")];
+}
+function remindCard() {
+  const d = S.view.gmDaily, r = S.view.round;
+  const ready = d.slackWebhook === "set" || d.sms;
+  const textCount = d.sms ? d.smsPlayers : 0;
+  const who = [d.slackWebhook === "set" ? "posts in Slack" : null, d.sms ? `texts ${textCount} ${textCount === 1 ? "player" : "players"} who haven't finished yet` : null].filter(Boolean).join(" and ");
+  const send = () => ask("Send a reminder now?", `This ${who}.${d.sms ? " Each text costs about 3 cents." : ""}`, "Send reminder", async () => {
+    const done = busy("Sending…");
+    try { const res = await api("/notify-now", {}); toast(res.results.join(" · ")); } catch (e) { toast(e.message); }
+    finally { done(); refresh(true); }
+  });
+  return h("div", { class: "card" }, h("h2", {}, "Remind players"),
+    h("p", { class: "muted", style: "margin:4px 0 10px" }, ready ? `Reminders go out by themselves when a game starts. Use this to nudge people during the game: it ${who}.` : "Set up Slack or texts in the Daily game card below, and reminders go out when each game starts. Then you can also nudge people from here."),
+    h("button", { class: "hot wide", disabled: !ready || r.status !== "live", onclick: send }, "Send a reminder now"),
+    d.lastRemindAt ? h("div", { class: "muted", style: "margin-top:8px" }, `Last reminder ${new Date(d.lastRemindAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`) : null);
 }
 function controlView() {
   const v = S.view, r = v.round, ids = v.players;
@@ -704,6 +720,7 @@ function controlView() {
       h("div", { style: "display:grid;gap:10px;margin-top:14px" }, next ? h("button", { class: "wide", onclick: () => act("/control", { action: "openNext" }, "Next quest is open") }, "Open the next quest now") : null,
         open ? h("button", { class: "soft wide", onclick: () => act("/control", { action: "closeOpen" }, "Closed") }, "Close the open quest now") : null)),
     h("div", { class: "card" }, h("h2", {}, "Leaderboard"), v.leaderboard.length ? boardTable(v.leaderboard, r.questCount, false) : h("p", { class: "muted" }, "No answers yet.")),
+    remindCard(),
     playersCard(),
     h("div", { class: "card", style: "display:grid;gap:10px" }, end),
     dailyCard(),
