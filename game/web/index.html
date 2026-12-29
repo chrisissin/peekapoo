@@ -632,6 +632,22 @@ function verifyBox(playerId, who, phone) {
       h("button", { class: "small", style: "flex:0 0 auto", onclick: go }, "Verify"),
       h("button", { class: "soft small", style: "flex:0 0 auto", onclick: again }, "Send a new code")));
 }
+/** Hands an invite link over: the share sheet on phones, the clipboard elsewhere. The link also stays on screen. */
+async function shareInvite(inv) {
+  const text = inv.reset ? `Here's a link to choose a new Peekapoo PIN: ${inv.link}` : `Join our Peekapoo game! Open this and pick a PIN: ${inv.link}`;
+  try { if (isPhone && navigator.share) { await navigator.share({ title: "Peekapoo", text }); return; } } catch (_) { return; }
+  try { await navigator.clipboard.writeText(inv.link); toast(`Link for ${inv.name} copied. Paste it into a text or email.`); }
+  catch (_) { toast(`Link for ${inv.name} is below. Press Copy.`); }
+  setTimeout(() => { const el = document.getElementById("invite-box"); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 50);
+}
+function inviteBox(inv) {
+  return h("div", { class: "say", id: "invite-box", style: "margin-top:10px;width:100%" }, h("b", {}, inv.reset ? `PIN reset link for ${inv.name}: ` : `Invite link for ${inv.name}: `),
+    inv.reset ? "opening it lets them choose a new PIN." : "opening it lets them choose a PIN and join.", h("span", { class: "muted" }, " Making a new link cancels this one."),
+    h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" }, h("input", { type: "text", readonly: true, value: inv.link, onfocus: (e) => e.target.select() }),
+      h("button", { class: "small", style: "flex:0 0 auto", onclick: () => copyText(inv.link, "Link copied") }, "Copy"),
+      isPhone && navigator.share ? h("button", { class: "soft small", style: "flex:0 0 auto", onclick: () => shareInvite(inv) }, "Share") : null,
+      h("button", { class: "soft small", style: "flex:0 0 auto", onclick: () => { S.lastInvite = null; render(true); } }, "Done")));
+}
 async function copyText(t, ok) {
   try { await navigator.clipboard.writeText(t); toast(ok || "Copied"); } catch (_) { prompt("Copy this:", t); }
 }
@@ -647,12 +663,15 @@ function playersCard() {
   };
   const invite = async (p) => {
     const r = await act("/players/invite", { playerId: p.id, siteUrl: location.origin });
-    if (r) { S.lastInvite = { name: p.name, link: r.link }; render(true); }
+    if (!r) return;
+    S.lastInvite = { id: p.id, name: p.name, link: r.link, reset: p.joined };
+    render(true);
+    shareInvite(S.lastInvite);
   };
   const add = async () => {
     if (!af.name.trim()) return toast("Type their name");
     const r = await act("/players/add", { name: af.name, phone: af.phone, siteUrl: location.origin }, `${af.name.trim()} added`);
-    if (r) { S.lastInvite = { name: af.name.trim(), link: r.link }; if (r.verify === "sent") S.verifyPlayer = r.playerId; S.addForm = null; render(true); }
+    if (r) { S.lastInvite = { id: r.playerId, name: af.name.trim(), link: r.link, reset: false }; if (r.verify === "sent") S.verifyPlayer = r.playerId; S.addForm = null; render(true); shareInvite(S.lastInvite); }
   };
   const row = (p) => {
     if (ed && ed.id === p.id) {
@@ -669,7 +688,8 @@ function playersCard() {
     return h("div", { class: "entry", style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
       h("div", { style: "flex:1 1 260px" }, h("b", {}, p.name + (p.isGm ? " (you, game master)" : "")),
         h("div", { class: "muted" }, `${p.joined ? "Joined" : "Invited, hasn't joined yet"} · ${p.phone ? "texts to " + p.phone + (p.phoneStatus === "needs_code" ? " (not verified yet)" : "") : "no number"}${live && p.finished ? " · finished this game" : ""}`),
-        S.verifyPlayer === p.id || (p.isGm && p.phoneStatus === "needs_code") ? verifyBox(p.isGm ? "" : p.id, p.isGm ? "you" : p.name, p.phone) : null),
+        S.verifyPlayer === p.id || (p.isGm && p.phoneStatus === "needs_code") ? verifyBox(p.isGm ? "" : p.id, p.isGm ? "you" : p.name, p.phone) : null,
+        S.lastInvite && S.lastInvite.id === p.id ? inviteBox(S.lastInvite) : null),
       h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
         p.phoneStatus === "needs_code" && !p.isGm && S.verifyPlayer !== p.id ? h("button", { class: "small", onclick: async () => { S.verifyPlayer = p.id; const r = await act("/phone/code", { playerId: p.id }); if (r && r.verify === "not_needed") { S.verifyPlayer = null; toast(`${p.name}'s number is already verified`); } } }, "Verify") : null,
         live && p.phone && p.phoneStatus !== "needs_code" ? h("button", { class: "small", onclick: () => textOne(p) }, "Text reminder") : null,
@@ -679,8 +699,6 @@ function playersCard() {
   };
   return h("div", { class: "card" }, h("h2", {}, `Players · ${list.length}`),
     list.map(row),
-    S.lastInvite ? h("div", { class: "say", style: "margin-top:14px" }, h("b", {}, `Link for ${S.lastInvite.name}: `), "send it to them. Opening it lets them choose a PIN and join. A new link replaces the old one.",
-      h("div", { class: "row", style: "margin-top:8px" }, h("input", { type: "text", readonly: true, value: S.lastInvite.link, onfocus: (e) => e.target.select() }), h("button", { class: "small", style: "flex:0 0 auto", onclick: () => copyText(S.lastInvite.link, "Link copied") }, "Copy"))) : null,
     h("h2", { style: "margin-top:20px" }, "Add a player"),
     h("p", { class: "muted", style: "margin:4px 0 0" }, "Add someone yourself and send them their link. If you add a mobile number, they get the daily text, which includes their link until they join. Only add numbers of people who've agreed to get texts."),
     h("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap" },
