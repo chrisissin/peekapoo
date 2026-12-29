@@ -3,6 +3,9 @@ import { DynamoDBDocumentClient, PutCommand, QueryCommand, DeleteCommand } from 
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
+import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
+import type { Notifier } from "./notify.js";
+import { postToSlack } from "./notify.js";
 import type { Item, KV, Photos } from "./store.js";
 import type { JudgeFn } from "./judge.js";
 import { JUDGE_PROMPT, judgeUserText, parseReply } from "./judge.js";
@@ -62,5 +65,16 @@ export function bedrockJudge(modelId: string): JudgeFn {
     );
     const text = (r.output?.message?.content ?? []).map((c) => ("text" in c ? c.text : "")).join("");
     return { ...parseReply(text), judge: "bedrock" };
+  };
+}
+
+/** Slack through its webhook, SMS through Amazon SNS. New AWS accounts can only text numbers verified in the SNS sandbox. */
+export function awsNotifier(): Notifier {
+  const sns = new SNSClient({});
+  return {
+    slack: postToSlack,
+    async sms(phone, text) {
+      await sns.send(new PublishCommand({ PhoneNumber: phone, Message: text, MessageAttributes: { "AWS.SNS.SMS.SMSType": { DataType: "String", StringValue: "Transactional" } } }));
+    },
   };
 }

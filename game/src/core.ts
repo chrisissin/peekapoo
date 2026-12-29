@@ -51,12 +51,24 @@ export interface Round {
   endedAt?: number;
   quests: Quest[];
 }
+export interface DailySettings {
+  enabled: boolean;
+  /** Minutes after local midnight when the daily quest opens and closes. */
+  startMinute: number;
+  endMinute: number;
+  timezone: string;
+  slackWebhook: string;
+  sms: boolean;
+}
 export interface GroupMeta {
   code: string;
   createdAt: number;
   gmId: string;
   roundId: string | null;
   setup: Setup;
+  daily?: DailySettings;
+  /** The page's address, saved from the game master's browser, for links in notifications. */
+  siteUrl?: string;
 }
 export interface Player {
   id: string;
@@ -64,6 +76,12 @@ export interface Player {
   token: string;
   joinedAt: number;
   bot?: boolean;
+  /** scrypt hash of the player's PIN, as "salt:hash". */
+  pinHash?: string;
+  failedLogins?: number;
+  lockedUntil?: number;
+  /** E.164 phone number for SMS reminders, only if the player opted in. */
+  phone?: string;
 }
 export interface Answer {
   roundId: string;
@@ -206,12 +224,11 @@ export function leaderboard(g: GroupData, round: Round): BoardRow[] {
   const answers = g.answers.filter((a) => a.roundId === round.id);
   const ids = new Set(answers.map((a) => a.playerId));
   const received: Record<string, number> = {};
-  if (round.status === "revealed") {
-    for (const v of g.votes) {
-      if (v.roundId !== round.id) continue;
-      for (const [qid, target] of Object.entries(v.picks)) {
-        if (target !== v.playerId && answers.some((a) => a.questId === qid && a.playerId === target)) received[target] = (received[target] ?? 0) + 1;
-      }
+  // Votes count as soon as they're cast: players can vote once they've posted their own answer.
+  for (const v of g.votes) {
+    if (v.roundId !== round.id) continue;
+    for (const [qid, target] of Object.entries(v.picks)) {
+      if (target !== v.playerId && answers.some((a) => a.questId === qid && a.playerId === target)) received[target] = (received[target] ?? 0) + 1;
     }
   }
   const names = new Map(g.players.map((p) => [p.id, p.name]));
@@ -284,4 +301,156 @@ export function botPhotoSvg(botName: string, questText: string, seed: string): s
   const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
   const bg = COLORS[Math.floor(unit(seed) * COLORS.length)];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600"><rect width="800" height="600" fill="${bg}"/><circle cx="400" cy="250" r="120" fill="#fff" opacity=".55"/><text x="400" y="270" font-family="sans-serif" font-size="52" text-anchor="middle" fill="#1f1633">${esc(questText.slice(0, 26))}</text><text x="400" y="520" font-family="sans-serif" font-size="30" text-anchor="middle" fill="#1f1633" opacity=".7">test photo by ${esc(botName)}</text></svg>`;
+}
+
+/* ------------------------------------------------------------------ daily games */
+
+export const DEFAULT_DAILY: DailySettings = { enabled: false, startMinute: 8 * 60, endMinute: 21 * 60, timezone: "America/Vancouver", slackWebhook: "", sms: false };
+
+export function validTimezone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function parseDaily(raw: unknown, prev: DailySettings = DEFAULT_DAILY): DailySettings {
+  if (!isRecord(raw)) throw new GameError("Daily settings are missing");
+  const startMinute = int(raw["startMinute"], 0, 1439, prev.startMinute);
+  const endMinute = int(raw["endMinute"], 1, 1440, prev.endMinute);
+  if (endMinute - startMinute < 30) throw new GameError("The daily quest must stay open for at least 30 minutes, and close on the same day");
+  const timezone = typeof raw["timezone"] === "string" && validTimezone(raw["timezone"]) ? raw["timezone"] : prev.timezone;
+  let slackWebhook = typeof raw["slackWebhook"] === "string" ? raw["slackWebhook"].trim() : prev.slackWebhook;
+  if (slackWebhook === "keep") slackWebhook = prev.slackWebhook;
+  if (slackWebhook && !/^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/_-]+$/.test(slackWebhook)) throw new GameError("That doesn't look like a Slack incoming webhook URL (https://hooks.slack.com/services/…)");
+  return { enabled: raw["enabled"] === true, startMinute, endMinute, timezone, slackWebhook, sms: raw["sms"] === true };
+}
+
+/** Local calendar date (YYYY-MM-DD) and minute of the day in a time zone. */
+export function localParts(t: number, timezone: string): { date: string; minute: number } {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const p = Object.fromEntries(f.formatToParts(new Date(t)).map((x) => [x.type, x.value]));
+  return { date: `${p["year"]}-${p["month"]}-${p["day"]}`, minute: Number(p["hour"]) * 60 + Number(p["minute"]) };
+}
+
+export const dailyRoundId = (date: string) => "d" + date.replace(/-/g, "");
+
+/** Today's single quest: a random kind, and a prompt not used in the group's recent games. */
+export function pickDailyQuest(code: string, date: string, recentTexts: Set<string>): { text: string; type: QuestType } {
+  const kinds: QuestType[] = ["object", "attribute", "wild"];
+  const type = kinds[Math.floor(unit(`${code}:${date}:kind`) * kinds.length)] as QuestType;
+  const fresh = BANK[type].filter((t) => !recentTexts.has(t));
+  const pool = fresh.length ? fresh : BANK[type];
+  return { type, text: pool[Math.floor(unit(`${code}:${date}:text`) * pool.length)] as string };
+}
+
+export function hhmm(minute: number): string {
+  const h = Math.floor(minute / 60) % 24, m = minute % 60;
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+}
+
+/* ------------------------------------------------------------------ analytics */
+
+/** Event names the page may report. Everything else comes from the server itself. */
+export const CLIENT_EVENTS = ["open", "view_quest", "photo_picked", "view_feed", "view_scores", "share", "feedback"] as const;
+export type EventType = (typeof CLIENT_EVENTS)[number] | "join" | "login" | "answer" | "retake" | "vote" | "run_start" | "round_start" | "round_end" | "notify";
+
+export interface GameEvent {
+  t: number;
+  /** Local date in the group's time zone, for daily charts. */
+  day: string;
+  type: EventType;
+  playerId: string | null;
+  roundId: string | null;
+  props: Record<string, string | number | boolean>;
+}
+
+export function cleanProps(raw: unknown): Record<string, string | number | boolean> {
+  const out: Record<string, string | number | boolean> = {};
+  if (!isRecord(raw)) return out;
+  for (const [k, v] of Object.entries(raw).slice(0, 8)) {
+    if (!/^[a-z][a-zA-Z0-9_]{0,23}$/.test(k)) continue;
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = v;
+    else if (typeof v === "boolean") out[k] = v;
+    else if (typeof v === "string") out[k] = clean(v, 40);
+  }
+  return out;
+}
+
+export interface DayStats {
+  day: string;
+  opened: number;
+  answered: number;
+  joinedSoFar: number;
+  answerRate: number;
+  medianMinutesToAnswer: number | null;
+  retakes: number;
+  votes: number;
+  viewedFeed: number;
+  fun: number;
+  meh: number;
+  cameBackNextDay: number | null;
+  fromNotification: number;
+}
+
+const median = (xs: number[]) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b), m = Math.floor(s.length / 2);
+  return s.length % 2 ? (s[m] as number) : ((s[m - 1] as number) + (s[m] as number)) / 2;
+};
+
+/** Daily engagement numbers from the event log, newest day first. */
+export function insights(events: GameEvent[], players: Player[], days = 14) {
+  const byDay = new Map<string, GameEvent[]>();
+  for (const e of events) (byDay.get(e.day) ?? byDay.set(e.day, []).get(e.day)!).push(e);
+  const sortedDays = [...byDay.keys()].sort().reverse().slice(0, days);
+  const uniq = (es: GameEvent[], type: string, f: (e: GameEvent) => boolean = () => true) => new Set(es.filter((e) => e.type === type && e.playerId && f(e)).map((e) => e.playerId as string));
+  const humans = new Set(players.filter((p) => !p.bot).map((p) => p.id));
+  const human = (e: GameEvent) => !e.playerId || humans.has(e.playerId) || !players.some((p) => p.id === e.playerId);
+  const stats: DayStats[] = sortedDays.map((day) => {
+    const es = (byDay.get(day) ?? []).filter(human);
+    const answered = uniq(es, "answer");
+    const firstAnswers = es.filter((e) => e.type === "answer" && e.props["attempt"] === 1 && typeof e.props["minutesFromOpen"] === "number");
+    const next = byDay.get(nextDay(day));
+    const nextAnswered = next ? uniq(next.filter(human), "answer") : null;
+    const joinedSoFar = players.filter((p) => !p.bot && localDayOf(p.joinedAt, events) <= day).length;
+    return {
+      day,
+      opened: uniq(es, "open").size,
+      answered: answered.size,
+      joinedSoFar,
+      answerRate: joinedSoFar ? answered.size / joinedSoFar : 0,
+      medianMinutesToAnswer: median(firstAnswers.map((e) => e.props["minutesFromOpen"] as number)),
+      retakes: es.filter((e) => e.type === "retake" || (e.type === "answer" && (e.props["attempt"] as number) > 1)).length,
+      votes: es.filter((e) => e.type === "vote").length,
+      viewedFeed: uniq(es, "view_feed").size,
+      fun: es.filter((e) => e.type === "feedback" && e.props["fun"] === true).length,
+      meh: es.filter((e) => e.type === "feedback" && e.props["fun"] === false).length,
+      cameBackNextDay: nextAnswered && answered.size ? [...answered].filter((p) => nextAnswered.has(p)).length / answered.size : null,
+      fromNotification: uniq(es, "open", (e) => e.props["src"] === "sms" || e.props["src"] === "slack").size,
+    };
+  });
+  const all = events.filter(human);
+  const funnel = {
+    opened: uniq(all, "open").size,
+    viewedQuest: uniq(all, "view_quest").size,
+    pickedPhoto: uniq(all, "photo_picked").size,
+    answered: uniq(all, "answer").size,
+    viewedFeed: uniq(all, "view_feed").size,
+    voted: uniq(all, "vote").size,
+  };
+  return { days: stats, funnel, totalEvents: events.length };
+}
+
+function nextDay(day: string): string {
+  const d = new Date(day + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+/** A player's join day, from their join event if logged, else their join time in UTC. */
+function localDayOf(t: number, events: GameEvent[]): string {
+  const e = events.find((x) => x.type === "join" && Math.abs(x.t - t) < 5_000);
+  return e ? e.day : new Date(t).toISOString().slice(0, 10);
 }

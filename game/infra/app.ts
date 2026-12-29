@@ -2,7 +2,8 @@
  * One stack per AWS account (or per stage in an account):
  *   CloudFront  ->  S3 (the page)            for /
  *               ->  API Gateway -> Lambda    for /api/*
- *   Lambda      ->  DynamoDB (games), S3 (photos), Bedrock (the judge)
+ *   Lambda      ->  DynamoDB (games), S3 (photos), Bedrock (the judge), SNS (SMS reminders)
+ *   EventBridge ->  Lambda every 5 minutes (opens and closes daily games, sends reminders)
  *
  *   npm run deploy -w @peekapoo/aws -- --profile my-aws
  *   npm run deploy -w @peekapoo/aws -- --profile my-aws -c stage=test -c judgeModel=<bedrock model id>
@@ -17,6 +18,8 @@ import { BucketDeployment, Source } from "aws-cdk-lib/aws-s3-deployment";
 import { Runtime } from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import { PolicyStatement } from "aws-cdk-lib/aws-iam";
+import { Rule, Schedule } from "aws-cdk-lib/aws-events";
+import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import { HttpApi, HttpMethod } from "aws-cdk-lib/aws-apigatewayv2";
 import { HttpLambdaIntegration } from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import { AllowedMethods, CachePolicy, Distribution, OriginRequestPolicy, ViewerProtocolPolicy } from "aws-cdk-lib/aws-cloudfront";
@@ -64,6 +67,10 @@ class PeekapooStack extends Stack {
     });
     table.grantReadWriteData(fn);
     photos.grantReadWrite(fn);
+    // SMS reminders through SNS. A new account starts in the SNS SMS sandbox: verify each number there first.
+    fn.addToRolePolicy(new PolicyStatement({ actions: ["sns:Publish"], resources: ["*"] }));
+    // Opens and closes daily games.
+    new Rule(this, "DailyTick", { schedule: Schedule.rate(Duration.minutes(5)), targets: [new LambdaFunction(fn)] });
     if (props.judgeModel) {
       fn.addToRolePolicy(new PolicyStatement({ actions: ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"], resources: ["*"] }));
     }

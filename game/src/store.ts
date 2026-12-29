@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Answer, GroupData, GroupMeta, Player, Round, Run, Vote } from "./core.js";
+import type { Answer, GameEvent, GroupData, GroupMeta, Player, Round, Run, Vote } from "./core.js";
 
 /**
  * Storage is one partition per group: pk "G#<code>", with an item per record.
@@ -11,6 +11,9 @@ import type { Answer, GroupData, GroupMeta, Player, Round, Run, Vote } from "./c
  *   U#<round>#<player>            any-time run start
  *   V#<round>#<player>            votes
  * One query loads a whole group, which stays small (30 players, a few rounds a day).
+ *
+ * Analytics events live in their own partition, "E#<code>", so they never slow down a game.
+ * Groups with a daily game are listed in the partition "DAILY", one item per group code.
  */
 export interface Item {
   sk: string;
@@ -57,6 +60,18 @@ export class GroupStore {
   putRound = (code: string, r: Round) => this.kv.put(pk(code), `R#${r.id}`, r);
   putAnswer = (code: string, a: Answer) => this.kv.put(pk(code), `A#${a.roundId}#${a.playerId}#${a.questId}`, a);
   putRun = (code: string, r: Run) => this.kv.create(pk(code), `U#${r.roundId}#${r.playerId}`, r);
+  /** Creates a round only if it doesn't exist yet. Daily rounds use a fixed id per date, so two schedulers can't both create one. */
+  createRound = (code: string, r: Round) => this.kv.create(pk(code), `R#${r.id}`, r);
+
+  addEvent = (code: string, e: GameEvent) => this.kv.put(`E#${code}`, `${e.t.toString(36).padStart(9, "0")}#${Math.random().toString(36).slice(2, 8)}`, e);
+  async events(code: string): Promise<GameEvent[]> {
+    return (await this.kv.list(`E#${code}`)).map((i) => i.data as unknown as GameEvent).sort((a, b) => a.t - b.t);
+  }
+
+  setDaily = (code: string, on: boolean) => (on ? this.kv.put("DAILY", code, { code }) : this.kv.del("DAILY", code));
+  async dailyCodes(): Promise<string[]> {
+    return (await this.kv.list("DAILY")).map((i) => i.sk);
+  }
   putVote = (code: string, v: Vote) => this.kv.put(pk(code), `V#${v.roundId}#${v.playerId}`, v);
 }
 

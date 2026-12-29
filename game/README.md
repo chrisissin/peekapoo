@@ -5,7 +5,18 @@ The playable game: a public page anyone can open with a link, no accounts.
     CloudFront ─┬─ /        S3 (web/index.html)
                 └─ /api/*   API Gateway ─ Lambda ─┬─ DynamoDB  (games, players, answers, votes)
                                                   ├─ S3        (photos, private, 90-day expiry)
-                                                  └─ Bedrock   (the photo judge, optional)
+                                                  ├─ Bedrock   (the photo judge, optional)
+                                                  └─ SNS       (SMS reminders, optional)
+    EventBridge ── every 5 minutes ── Lambda          (opens and reveals daily games, sends reminders)
+
+## How the game runs
+
+- **Players** join with a game code, a name and a PIN. They stay logged in on that device until they log out (Me tab), and can log in anywhere else with the code, name and PIN. Eight wrong PINs lock a player out for 15 minutes.
+- **Daily game** (Game master tab): one random quest a day, a thing, a quality or a wild card, avoiding recent prompts. It opens at the start time, and reveals and closes itself at the end time. Nothing to do by hand.
+- **Seeing others**: once you post your answer you see everyone's photos for that quest, can vote for a favourite, and see the live leaderboard. Before posting, others' photos stay on the server.
+- **Reminders**: when the daily quest opens, it posts to Slack, texts players who added a number under Me, or both. The game master picks.
+- **Insights** (game master): daily answer rate, how many come back the next day, time to answer, drop-off from opening to voting, a one-tap "was this fun?" after each answer, per-player and per-quest tables, and a CSV of every event.
+- Manual games (presets, several quests, any-time runs, test players) still work from the Game master tab.
 
 All commands run from this `game/` folder (Node 22).
 
@@ -35,6 +46,18 @@ Then, any time:
 
 The first deploy takes a few minutes (CloudFront). Region comes from the profile.
 
+### Reminders
+
+**Slack.** In the Slack workspace, create an app with an incoming webhook for the channel you want (api.slack.com/apps → Create app → Incoming Webhooks), copy the `https://hooks.slack.com/services/…` URL and paste it into the Daily game card. Press "Send a test". Some workspaces need an admin to approve new apps.
+
+**SMS** (Amazon SNS). New AWS accounts are in the SNS SMS sandbox: they can only text numbers you have verified.
+
+1. AWS console → SNS (same region as the game) → Text messaging (SMS) → Sandbox destination phone numbers → add and verify each player's number.
+2. Set a monthly SMS spend limit in Text messaging preferences (the default is $1).
+3. Players add their number under Me; turn on "Text players" in the Daily game card.
+
+To text any number without verifying it, request production access for SNS SMS in the console. US numbers also need a registered origination number (toll-free or 10DLC). Canadian numbers usually work without one.
+
 ### Real photo judge
 
 1. In the Bedrock console for that region, turn on access to a Claude model that accepts images.
@@ -53,11 +76,12 @@ Without it the deployed game uses the mock judge. If a Bedrock call fails, the p
 
 ## Code
 
-- `src/core.ts`    game rules (scoring, windows, any-time runs, leaderboards, test players); pure
+- `src/core.ts`    game rules (scoring, windows, daily quests, leaderboards, analytics, test players); pure
 - `src/api.ts`     every endpoint; the same code runs in Lambda and in `npm run dev`
 - `src/store.ts`   storage interface, plus in-memory and disk versions for dev
 - `src/aws.ts`     DynamoDB, S3 and Bedrock versions
 - `src/judge.ts`   judge prompt, mock judge, Anthropic API judge
+- `src/notify.ts`  Slack and SMS senders (SMS goes through SNS in `src/aws.ts`)
 - `web/index.html` the whole page; polls `/api/state`
 - `infra/app.ts`   the CDK stack
 - `npm test` runs the game tests

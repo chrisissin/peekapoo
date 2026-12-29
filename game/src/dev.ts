@@ -7,6 +7,8 @@
  *   ANTHROPIC_API_KEY=...           real judge through the Anthropic API (optional)
  *   JUDGE_MODEL=claude-sonnet-5-5   model for the line above
  *   JUDGE_MODEL_ID=...              or: real judge through Bedrock with your AWS profile
+ *
+ * Daily games are checked every 30 seconds. Slack reminders really post; SMS is printed here.
  */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -16,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { Api } from "./api.js";
 import { DiskPhotos, GroupStore, MemoryKV } from "./store.js";
 import { anthropicJudge, mockJudge } from "./judge.js";
+import { devNotifier } from "./notify.js";
 import type { JudgeFn } from "./judge.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +38,10 @@ async function pickJudge(): Promise<[JudgeFn, string]> {
 }
 
 const [judge, judgeName] = await pickJudge();
-const api = new Api({ store: new GroupStore(new MemoryKV(join(dataDir, "store.json"))), photos: new DiskPhotos(join(dataDir, "photos")), judge });
+const api = new Api({ store: new GroupStore(new MemoryKV(join(dataDir, "store.json"))), photos: new DiskPhotos(join(dataDir, "photos")), judge, notifier: devNotifier });
+
+// Same job the EventBridge schedule runs in AWS: opens and closes daily games.
+setInterval(() => void api.tickAll().catch((e) => console.error("tick failed", e)), 30_000);
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");

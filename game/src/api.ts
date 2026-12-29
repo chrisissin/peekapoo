@@ -1,17 +1,20 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import {
-  GameError, MAX_ATTEMPTS, MAX_PLAYERS, POINTS,
-  applyJudgeRules, botAnswerTime, botComment, botName, botPhotoSvg, botVerdict, cleanCaption, cleanName, currentRound,
-  defaultSetup, isTimely, leaderboard, newRound, parseSetup, questState, questsFor, runOf, unit,
+  CLIENT_EVENTS, DEFAULT_DAILY, GameError, MAX_ATTEMPTS, MAX_PLAYERS, POINTS,
+  applyJudgeRules, botAnswerTime, botComment, botName, botPhotoSvg, botVerdict, cleanCaption, cleanName, cleanProps, currentRound,
+  dailyRoundId, defaultSetup, hhmm, insights, isTimely, leaderboard, localParts, newRound, parseDaily, parseSetup, pickDailyQuest,
+  questState, questsFor, runOf, unit,
 } from "./core.js";
-import type { Answer, GroupData, Player, Round } from "./core.js";
+import type { Answer, EventType, GameEvent, GroupData, Player, Round } from "./core.js";
 import type { GroupStore, Photos } from "./store.js";
 import type { JudgeFn } from "./judge.js";
+import type { Notifier } from "./notify.js";
 
 export interface Deps {
   store: GroupStore;
   photos: Photos;
   judge: JudgeFn;
+  notifier: Notifier;
   now?: () => number;
 }
 
@@ -33,6 +36,33 @@ const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const newCode = () => Array.from(randomBytes(6), (b) => CODE_CHARS[b % CODE_CHARS.length]).join("");
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
+/* ------------------------------------------------------------------ PINs */
+const MAX_FAILED_LOGINS = 8;
+const LOCK_MS = 15 * 60_000;
+function cleanPin(raw: unknown): string {
+  const pin = str(raw).trim();
+  if (!/^\d{4,8}$/.test(pin)) throw new GameError("Choose a PIN of 4 to 8 digits");
+  return pin;
+}
+function hashPin(pin: string): string {
+  const salt = randomBytes(12).toString("base64url");
+  return `${salt}:${scryptSync(pin, salt, 32).toString("base64url")}`;
+}
+function pinMatches(pin: string, stored: string): boolean {
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash) return false;
+  const a = scryptSync(pin, salt, 32), b = Buffer.from(hash, "base64url");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+function cleanPhone(raw: unknown): string | null {
+  const s = str(raw).replace(/[\s().-]/g, "");
+  if (!s) return null;
+  const e164 = s.startsWith("+") ? s : /^\d{10}$/.test(s) ? "+1" + s : /^1\d{10}$/.test(s) ? "+" + s : s;
+  if (!/^\+[1-9]\d{7,14}$/.test(e164)) throw new GameError("Enter a phone number with its country code, like +1 604 555 0100");
+  return e164;
+}
+const maskPhone = (p: string) => p.slice(0, 3) + "•••" + p.slice(-3);
+
 export class Api {
   private now: () => number;
   constructor(private readonly d: Deps) {
@@ -41,8 +71,7 @@ export class Api {
 
   async handle(req: Req): Promise<Res> {
     try {
-      const r = await this.route(req);
-      return r;
+      return await this.route(req);
     } catch (e) {
       if (e instanceof GameError) return { status: e.status, json: { error: e.message } };
       console.error(e);
@@ -52,18 +81,30 @@ export class Api {
 
   private async route({ method, path, query, body }: Req): Promise<Res> {
     const p = path.replace(/^\/api/, "");
-    if (method === "GET" && p === "/state") return { status: 200, json: await this.state(str(query["code"]), str(query["token"])) };
-    if (method === "GET" && p === "/photo") return this.photo(str(query["code"]), str(query["token"]), str(query["key"]));
+    if (method === "GET") {
+      const code = str(query["code"]).toUpperCase(), token = str(query["token"]);
+      if (p === "/state") return { status: 200, json: await this.state(code, token) };
+      if (p === "/photo") return this.photo(code, token, str(query["key"]));
+      if (p === "/insights") return { status: 200, json: await this.insights(code, token) };
+      if (p === "/insights.csv") return this.eventsCsv(code, token);
+      return { status: 404, json: { error: "Not found" } };
+    }
     if (method !== "POST") return { status: 404, json: { error: "Not found" } };
     const code = str(body["code"]).toUpperCase(), token = str(body["token"]);
     switch (p) {
-      case "/groups": return { status: 200, json: await this.createGroup(body["name"]) };
-      case "/join": return { status: 200, json: await this.join(code, body["name"]) };
+      case "/groups": return { status: 200, json: await this.createGroup(body["name"], body["pin"], str(body["timezone"])) };
+      case "/join": return { status: 200, json: await this.join(code, body["name"], body["pin"]) };
+      case "/login": return { status: 200, json: await this.login(code, body["name"], body["pin"]) };
+      case "/pin": return { status: 200, json: await this.setPin(code, token, body["pin"]) };
+      case "/me": return { status: 200, json: await this.setMe(code, token, body["phone"]) };
       case "/start": return { status: 200, json: await this.start(code, token, body["setup"]) };
       case "/control": return { status: 200, json: await this.control(code, token, str(body["action"])) };
+      case "/daily": return { status: 200, json: await this.setDaily(code, token, body["daily"], str(body["siteUrl"])) };
+      case "/notify-test": return { status: 200, json: await this.notifyTest(code, token) };
       case "/run": return { status: 200, json: await this.startRun(code, token) };
       case "/answer": return { status: 200, json: await this.answer(code, token, str(body["questId"]), body["image"], body["caption"]) };
       case "/vote": return { status: 200, json: await this.vote(code, token, str(body["questId"]), body["targetId"]) };
+      case "/track": return { status: 200, json: await this.track(code, token, str(body["type"]), body["props"]) };
       case "/leave": return { status: 200, json: await this.leave(code, token) };
       case "/bots": return { status: 200, json: await this.addBots(code, token, body["count"]) };
       case "/remove-players": return { status: 200, json: await this.removePlayers(code, token) };
@@ -80,7 +121,7 @@ export class Api {
   }
   private me(g: GroupData, token: string): Player {
     const p = token ? g.players.find((x) => x.token === token) : undefined;
-    if (!p) throw new GameError("Join the game first", 401);
+    if (!p) throw new GameError("Log in first", 401);
     return p;
   }
   private gm(g: GroupData, token: string): Player {
@@ -93,36 +134,94 @@ export class Api {
     if (!r || r.status !== "live") throw new GameError("No game is running");
     return r;
   }
-
-  /* ------------------------------------------------------------ groups and players */
-  async createGroup(rawName: unknown) {
-    const name = cleanName(rawName);
+  private tz(g: GroupData) {
+    return g.meta.daily?.timezone ?? DEFAULT_DAILY.timezone;
+  }
+  /** Records an analytics event. Never fails the request it belongs to. */
+  private async ev(g: GroupData, type: EventType, playerId: string | null, roundId: string | null, props: GameEvent["props"] = {}) {
     const t = this.now();
-    const gm: Player = { id: id(), name, token: id(18), joinedAt: t };
+    try {
+      await this.d.store.addEvent(g.meta.code, { t, day: localParts(t, this.tz(g)).date, type, playerId, roundId, props });
+    } catch (e) {
+      console.warn("event not saved", type, e);
+    }
+  }
+  private session(code: string, p: Player) {
+    return { code, token: p.token, playerId: p.id, name: p.name };
+  }
+
+  /* ------------------------------------------------------------ groups, players and login */
+  async createGroup(rawName: unknown, rawPin: unknown, timezone: string) {
+    const name = cleanName(rawName);
+    const pin = cleanPin(rawPin);
+    const t = this.now();
+    const gm: Player = { id: id(), name, token: id(18), joinedAt: t, pinHash: hashPin(pin) };
+    const daily = { ...DEFAULT_DAILY, ...(timezone && parseDailyTz(timezone) ? { timezone } : {}) };
     for (let i = 0; i < 5; i++) {
       const code = newCode();
-      if (await this.d.store.createGroup({ code, createdAt: t, gmId: gm.id, roundId: null, setup: defaultSetup() })) {
+      if (await this.d.store.createGroup({ code, createdAt: t, gmId: gm.id, roundId: null, setup: defaultSetup(), daily })) {
         await this.d.store.putPlayer(code, gm);
-        return { code, token: gm.token, playerId: gm.id };
+        const g = (await this.d.store.load(code)) as GroupData;
+        await this.ev(g, "join", gm.id, null, { role: "gm" });
+        return this.session(code, gm);
       }
     }
     throw new GameError("Couldn't create a game. Try again.", 503);
   }
 
-  async join(code: string, rawName: unknown) {
+  async join(code: string, rawName: unknown, rawPin: unknown) {
     const g = await this.load(code);
     const name = cleanName(rawName);
-    if (g.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new GameError("Someone in this game already has that name. Try another.");
+    if (g.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new GameError("Someone in this game already has that name. If it's you, log in instead.", 409);
     if (g.players.length >= MAX_PLAYERS) throw new GameError("This game is full");
-    const p: Player = { id: id(), name, token: id(18), joinedAt: this.now() };
+    const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), pinHash: hashPin(cleanPin(rawPin)) };
     await this.d.store.putPlayer(code, p);
-    return { code, token: p.token, playerId: p.id };
+    await this.ev(g, "join", p.id, null, {});
+    return this.session(code, p);
+  }
+
+  async login(code: string, rawName: unknown, rawPin: unknown) {
+    const g = await this.load(code);
+    const name = cleanName(rawName);
+    const pin = str(rawPin).trim();
+    const p = g.players.find((x) => x.name.toLowerCase() === name.toLowerCase() && !x.bot);
+    const wrong = new GameError("That name and PIN don't match", 401);
+    if (!p) throw wrong;
+    const t = this.now();
+    if (p.lockedUntil && p.lockedUntil > t) throw new GameError("Too many tries. Wait 15 minutes, or ask the game master.", 429);
+    if (!p.pinHash) throw new GameError("This player has no PIN yet. Open the game on the device you joined with and set one under Me.", 401);
+    if (!pinMatches(pin, p.pinHash)) {
+      const failed = (p.failedLogins ?? 0) + 1;
+      await this.d.store.putPlayer(code, { ...p, failedLogins: failed >= MAX_FAILED_LOGINS ? 0 : failed, lockedUntil: failed >= MAX_FAILED_LOGINS ? t + LOCK_MS : p.lockedUntil });
+      throw wrong;
+    }
+    if (p.failedLogins || p.lockedUntil) await this.d.store.putPlayer(code, { ...p, failedLogins: 0, lockedUntil: 0 });
+    await this.ev(g, "login", p.id, null, {});
+    return this.session(code, p);
+  }
+
+  async setPin(code: string, token: string, rawPin: unknown) {
+    const g = await this.load(code);
+    const me = this.me(g, token);
+    await this.d.store.putPlayer(code, { ...me, pinHash: hashPin(cleanPin(rawPin)) });
+    return { ok: true };
+  }
+
+  async setMe(code: string, token: string, rawPhone: unknown) {
+    const g = await this.load(code);
+    const me = this.me(g, token);
+    const phone = cleanPhone(rawPhone);
+    const next: Player = { ...me };
+    if (phone) next.phone = phone;
+    else delete next.phone;
+    await this.d.store.putPlayer(code, next);
+    return { ok: true };
   }
 
   async leave(code: string, token: string) {
     const g = await this.load(code);
     const me = this.me(g, token);
-    if (me.id === g.meta.gmId) throw new GameError("The game master can't leave. You can remove everyone else instead.");
+    if (me.id === g.meta.gmId) throw new GameError("The game master can't leave. You can log out instead.");
     await this.d.store.delPlayer(code, me.id);
     return { ok: true };
   }
@@ -157,6 +256,7 @@ export class Api {
     const round = newRound(t.toString(36) + id(3), setup, t);
     await this.d.store.putRound(code, round);
     await this.d.store.putMeta({ ...g.meta, roundId: round.id, setup });
+    await this.ev(g, "round_start", null, round.id, { auto: false, quests: round.quests.length });
     return { ok: true, roundId: round.id };
   }
 
@@ -174,15 +274,120 @@ export class Api {
     } else if (action === "closeOpen") {
       if (r.mode === "anytime") throw new GameError("Any-time quests close on each player's own timer");
       r.quests = r.quests.map((q) => (questState(q, t) === "open" ? { ...q, closesAt: t } : q));
-    } else if (action === "reveal") {
-      r.status = "revealed";
+    } else if (action === "reveal" || action === "end") {
+      r.status = action === "reveal" ? "revealed" : "ended";
       r.endedAt = t;
-    } else if (action === "end") {
-      r.status = "ended";
-      r.endedAt = t;
+      await this.ev(g, "round_end", null, r.id, { auto: false, how: action });
     } else throw new GameError("Unknown action");
     await this.d.store.putRound(code, r);
     return { ok: true };
+  }
+
+  async setDaily(code: string, token: string, raw: unknown, siteUrl: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const daily = parseDaily(raw, g.meta.daily ?? DEFAULT_DAILY);
+    const meta = { ...g.meta, daily };
+    if (/^https?:\/\/[a-z0-9.:-]+$/i.test(siteUrl)) meta.siteUrl = siteUrl;
+    await this.d.store.putMeta(meta);
+    await this.d.store.setDaily(code, daily.enabled);
+    if (daily.enabled) await this.tickGroup(code);
+    return { ok: true };
+  }
+
+  async notifyTest(code: string, token: string) {
+    const g = await this.load(code);
+    const me = this.gm(g, token);
+    const daily = g.meta.daily ?? DEFAULT_DAILY;
+    const results: string[] = [];
+    const text = `Peekapoo test: daily reminders work. ${this.link(g, "test")}`;
+    if (daily.slackWebhook) results.push(await this.d.notifier.slack(daily.slackWebhook, text).then(() => "Slack: sent", (e: Error) => `Slack: failed (${e.message})`));
+    if (daily.sms) {
+      if (!me.phone) results.push("SMS: add your own number under Me to test it");
+      else results.push(await this.d.notifier.sms(me.phone, text).then(() => `SMS: sent to ${maskPhone(me.phone as string)}`, (e: Error) => `SMS: failed (${e.message})`));
+    }
+    if (!results.length) throw new GameError("Turn on Slack or SMS first");
+    return { results };
+  }
+
+  private link(g: GroupData, src: string) {
+    return `${g.meta.siteUrl ?? ""}/?g=${g.meta.code}&src=${src}`;
+  }
+
+  /* ------------------------------------------------------------ the daily scheduler */
+  /** Runs every few minutes from EventBridge (and on page loads): opens and closes daily games. */
+  async tickAll() {
+    const codes = await this.d.store.dailyCodes();
+    for (const code of codes) {
+      try {
+        await this.tickGroup(code);
+      } catch (e) {
+        console.error("daily tick failed", code, e);
+      }
+    }
+    return { groups: codes.length };
+  }
+
+  async tickGroup(code: string) {
+    const g = await this.d.store.load(code);
+    if (!g) return;
+    const daily = g.meta.daily;
+    const t = this.now();
+    const cur = currentRound(g);
+    // Close today's (or an earlier) daily game once its time is up.
+    if (cur && cur.id.startsWith("d") && cur.status === "live" && cur.quests.every((q) => t >= q.closesAt)) {
+      await this.d.store.putRound(code, { ...cur, status: "revealed", endedAt: t });
+      await this.ev(g, "round_end", null, cur.id, { auto: true, how: "reveal" });
+      cur.status = "revealed";
+    }
+    if (!daily?.enabled) return;
+    const { date, minute } = localParts(t, daily.timezone);
+    const rid = dailyRoundId(date);
+    if (minute < daily.startMinute || minute >= daily.endMinute || g.rounds.some((r) => r.id === rid)) return;
+
+    const recent = new Set(g.rounds.slice(-14).flatMap((r) => r.quests.map((q) => q.text)));
+    const pick = pickDailyQuest(code, date, recent);
+    const opensAt = t - (minute - daily.startMinute) * 60_000;
+    const open = daily.endMinute - daily.startMinute;
+    const round: Round = {
+      id: rid, status: "live", mode: "together", story: g.meta.setup.story, startedAt: t,
+      quests: [{ id: "q0", text: pick.text, type: pick.type, kind: "photo", after: 0, open, opensAt, closesAt: opensAt + open * 60_000 }],
+    };
+    if (!(await this.d.store.createRound(code, round))) return; // another tick made it first
+    if (cur && cur.status === "live") await this.d.store.putRound(code, { ...cur, status: cur.id.startsWith("d") ? "revealed" : "ended", endedAt: t });
+    await this.d.store.putMeta({ ...g.meta, roundId: rid });
+    await this.ev(g, "round_start", null, rid, { auto: true, type: pick.type });
+    await this.notifyDaily(g, round, daily.endMinute);
+  }
+
+  private async notifyDaily(g: GroupData, r: Round, endMinute: number) {
+    const daily = g.meta.daily ?? DEFAULT_DAILY;
+    const q = r.quests[0];
+    if (!q) return;
+    const msg = (src: string) => `Peekapoo: today's quest is "${q.text}". Snap it before ${hhmm(endMinute)}: ${this.link(g, src)}`;
+    let sent = 0, failed = 0;
+    if (daily.slackWebhook) {
+      try {
+        await this.d.notifier.slack(daily.slackWebhook, msg("slack"));
+        sent++;
+      } catch (e) {
+        failed++;
+        console.warn("slack failed", e);
+      }
+    }
+    if (daily.sms) {
+      for (const p of g.players) {
+        if (!p.phone || p.bot) continue;
+        try {
+          await this.d.notifier.sms(p.phone, msg("sms"));
+          sent++;
+        } catch (e) {
+          failed++;
+          console.warn("sms failed", e);
+        }
+      }
+    }
+    if (sent || failed) await this.ev(g, "notify", null, r.id, { sent, failed });
   }
 
   /* ------------------------------------------------------------ playing */
@@ -191,7 +396,7 @@ export class Api {
     const me = this.me(g, token);
     const r = this.live(g);
     if (r.mode !== "anytime") throw new GameError("This game runs on one clock for everyone");
-    await this.d.store.putRun(code, { roundId: r.id, playerId: me.id, startedAt: this.now() });
+    if (await this.d.store.putRun(code, { roundId: r.id, playerId: me.id, startedAt: this.now() })) await this.ev(g, "run_start", me.id, r.id);
     return { ok: true };
   }
 
@@ -222,7 +427,10 @@ export class Api {
       console.warn("judge failed", e);
       judged = { status: "judged" as const, verdict: "yes" as const, comment: "The judge is napping, so this one counts.", hidden: false };
     }
-    if (judged.status !== "judged") return { status: judged.status, reason: judged.reason };
+    if (judged.status !== "judged") {
+      await this.ev(g, "retake", me.id, r.id, { questId, why: judged.status });
+      return { status: judged.status, reason: judged.reason };
+    }
 
     const photoKey = `${code}/${r.id}/${me.id}-${questId}-${id(6)}.jpg`;
     await this.d.photos.put(photoKey, jpeg, "image/jpeg");
@@ -231,14 +439,21 @@ export class Api {
       points: POINTS[judged.verdict], at: t, timely: isTimely(q, t), attempts: (prev?.attempts ?? 0) + 1, caption, photoKey, hidden: judged.hidden, judge: judgeName,
     };
     await this.d.store.putAnswer(code, a);
+    await this.ev(g, "answer", me.id, r.id, { questId, verdict: a.verdict, attempt: a.attempts, timely: a.timely, minutesFromOpen: Math.round((t - q.opensAt) / 6000) / 10, judge: judgeName, caption: caption.length > 0 });
     return { status: "judged", answer: this.answerView(code, token, a), attemptsLeft: MAX_ATTEMPTS - a.attempts };
+  }
+
+  /** A player can see and vote on a quest's answers once they've answered it themselves, or after the reveal. */
+  private canSee(g: GroupData, r: Round, viewerId: string, questId: string) {
+    return r.status === "revealed" || g.answers.some((a) => a.roundId === r.id && a.playerId === viewerId && a.questId === questId);
   }
 
   async vote(code: string, token: string, questId: string, rawTarget: unknown) {
     const g = await this.load(code);
     const me = this.me(g, token);
     const r = currentRound(g);
-    if (!r || r.status !== "revealed") throw new GameError("Voting opens at the reveal");
+    if (!r || r.status === "ended") throw new GameError("This game is over");
+    if (!this.canSee(g, r, me.id, questId)) throw new GameError("Post your own answer first");
     const target = typeof rawTarget === "string" ? rawTarget : null;
     if (target === me.id) throw new GameError("You can't vote for yourself");
     if (target && !g.answers.some((a) => a.roundId === r.id && a.playerId === target && a.questId === questId)) throw new GameError("Nothing to vote for there");
@@ -247,16 +462,25 @@ export class Api {
     if (target) picks[questId] = target;
     else delete picks[questId];
     await this.d.store.putVote(code, { roundId: r.id, playerId: me.id, picks });
+    if (target) await this.ev(g, "vote", me.id, r.id, { questId });
+    return { ok: true };
+  }
+
+  async track(code: string, token: string, type: string, rawProps: unknown) {
+    const g = await this.load(code);
+    const me = this.me(g, token);
+    if (!(CLIENT_EVENTS as readonly string[]).includes(type)) throw new GameError("Unknown event");
+    await this.ev(g, type as EventType, me.id, g.meta.roundId, cleanProps(rawProps));
     return { ok: true };
   }
 
   async photo(code: string, token: string, key: string): Promise<Res> {
-    const g = await this.load(code.toUpperCase());
+    const g = await this.load(code);
     const me = this.me(g, token);
     const a = g.answers.find((x) => x.photoKey === key);
     if (!a) return { status: 404, json: { error: "No photo" } };
     const round = g.rounds.find((r) => r.id === a.roundId);
-    const visible = a.playerId === me.id || (round?.status === "revealed" && !a.hidden);
+    const visible = a.playerId === me.id || (!!round && !a.hidden && this.canSee(g, round, me.id, a.questId));
     if (!visible) return { status: 404, json: { error: "No photo" } };
     const got = await this.d.photos.get(key);
     if (!got) return { status: 404, json: { error: "No photo" } };
@@ -264,8 +488,37 @@ export class Api {
     return { status: 200, headers: { "content-type": got.contentType, "cache-control": "private, max-age=600", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'" }, bytes: got.bytes };
   }
 
+  /* ------------------------------------------------------------ analytics for the game master */
+  async insights(code: string, token: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const events = await this.d.store.events(code);
+    const perPlayer = g.players.filter((p) => !p.bot).map((p) => {
+      const mine = events.filter((e) => e.playerId === p.id);
+      const days = new Set(mine.filter((e) => e.type === "answer").map((e) => e.day));
+      const last = mine.length ? mine[mine.length - 1]!.t : p.joinedAt;
+      return { name: p.name, daysPlayed: days.size, answers: mine.filter((e) => e.type === "answer").length, votes: mine.filter((e) => e.type === "vote").length, lastSeen: last, hasPhone: !!p.phone };
+    }).sort((a, b) => b.daysPlayed - a.daysPlayed || b.lastSeen - a.lastSeen);
+    const questFun = g.rounds.slice(-20).reverse().map((r) => {
+      const es = events.filter((e) => e.roundId === r.id);
+      return { title: r.quests.map((q) => q.text).join(" · "), startedAt: r.startedAt, auto: r.id.startsWith("d"), answered: new Set(es.filter((e) => e.type === "answer").map((e) => e.playerId)).size, fun: es.filter((e) => e.type === "feedback" && e.props["fun"] === true).length, meh: es.filter((e) => e.type === "feedback" && e.props["fun"] === false).length, votes: es.filter((e) => e.type === "vote").length };
+    });
+    return { ...insights(events, g.players), perPlayer, rounds: questFun, players: g.players.filter((p) => !p.bot).length };
+  }
+
+  async eventsCsv(code: string, token: string): Promise<Res> {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const events = await this.d.store.events(code);
+    const names = new Map(g.players.map((p) => [p.id, p.name]));
+    const esc = (v: unknown) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const rows = [["time", "day", "event", "player", "round", "details"].join(",")].concat(
+      events.map((e) => [new Date(e.t).toISOString(), e.day, e.type, names.get(e.playerId ?? "") ?? (e.playerId ? "(left)" : ""), e.roundId ?? "", JSON.stringify(e.props)].map(esc).join(",")),
+    );
+    return { status: 200, headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="peekapoo-${code}-events.csv"` }, bytes: Buffer.from(rows.join("\n")) };
+  }
+
   /* ------------------------------------------------------------ test players */
-  /** Moves bots along: they start any-time runs, answer quests and vote. Runs on every state read. */
   private async tickBots(g: GroupData) {
     const r = currentRound(g);
     const bots = g.players.filter((p) => p.bot);
@@ -284,8 +537,9 @@ export class Api {
         }
         for (const q of questsFor(g, r, b.id)) {
           if (g.answers.some((a) => a.roundId === r.id && a.playerId === b.id && a.questId === q.id)) continue;
-          const at = botAnswerTime(b.id, q);
-          if (t < at || at < b.joinedAt) continue;
+          // Answer a little after the quest opens, or after the test player joined if that was later.
+          const at = Math.max(q.opensAt, b.joinedAt) + (botAnswerTime(b.id, q) - q.opensAt);
+          if (t < at || at >= q.closesAt) continue;
           const photoKey = `${code}/${r.id}/${b.id}-${q.id}.svg`;
           await this.d.photos.put(photoKey, Buffer.from(botPhotoSvg(b.name, q.text, b.id + q.id)), "image/svg+xml");
           const verdict = botVerdict(b.id, q);
@@ -293,16 +547,23 @@ export class Api {
           await this.d.store.putAnswer(code, a);
           g.answers.push(a);
         }
-      } else if (r.status === "revealed" && !g.votes.some((v) => v.roundId === r.id && v.playerId === b.id) && t >= (r.endedAt ?? 0) + 4_000) {
+      }
+      // Test players vote on what they can see, a little after answering.
+      if (r.status !== "ended" && !g.votes.some((v) => v.roundId === r.id && v.playerId === b.id)) {
         const picks: Record<string, string> = {};
         for (const q of r.quests) {
+          const mine = g.answers.find((a) => a.roundId === r.id && a.questId === q.id && a.playerId === b.id);
+          if (!mine && r.status !== "revealed") continue;
+          if (mine && t < mine.at + 20_000) continue;
           const others = g.answers.filter((a) => a.roundId === r.id && a.questId === q.id && a.playerId !== b.id && !a.hidden);
-          const pick = others[Math.floor(unit(b.id + q.id + "vote") * others.length)];
-          if (pick) picks[q.id] = pick.playerId;
+          if (others.length < 1) continue;
+          picks[q.id] = others[Math.floor(unit(b.id + q.id + "vote") * others.length)]!.playerId;
         }
-        const v = { roundId: r.id, playerId: b.id, picks };
-        await this.d.store.putVote(code, v);
-        g.votes.push(v);
+        if (Object.keys(picks).length) {
+          const v = { roundId: r.id, playerId: b.id, picks };
+          await this.d.store.putVote(code, v);
+          g.votes.push(v);
+        }
       }
     }
   }
@@ -315,51 +576,65 @@ export class Api {
     return { verdict: a.verdict, comment: a.comment, points: a.points, timely: a.timely, attempts: a.attempts, caption: a.caption, photo: this.photoUrl(code, token, a.photoKey), judge: a.judge };
   }
 
-  /** Everything one player may see. Other players' photos and verdicts stay on the server until the reveal. */
-  async state(rawCode: string, token: string) {
-    const code = rawCode.toUpperCase();
-    const g = await this.load(code);
+  /** Everything one player may see. Other players' photos stay on the server until you've answered that quest yourself. */
+  async state(code: string, token: string) {
+    let g = await this.load(code);
     const me = this.me(g, token);
+    if (g.meta.daily?.enabled || currentRound(g)?.id.startsWith("d")) {
+      await this.tickGroup(code); // keeps daily games moving even if the scheduler is late
+      g = await this.load(code);
+    }
     await this.tickBots(g);
     const t = this.now();
     const isGm = me.id === g.meta.gmId;
     const r = currentRound(g);
     const roundView = r && {
-      id: r.id, status: r.status, mode: r.mode, story: r.story, startedAt: r.startedAt,
+      id: r.id, status: r.status, mode: r.mode, story: r.story, startedAt: r.startedAt, auto: r.id.startsWith("d"),
       myRunStartedAt: runOf(g, r.id, me.id)?.startedAt ?? null,
       questCount: r.quests.length,
       quests: questsFor(g, r, me.id).map((q) => ({ id: q.id, text: q.text, type: q.type, kind: q.kind, after: q.after, open: q.open, opensAt: q.opensAt, closesAt: q.closesAt })),
     };
     const mine = r ? Object.fromEntries(g.answers.filter((a) => a.roundId === r.id && a.playerId === me.id).map((a) => [a.questId, this.answerView(code, token, a)])) : {};
     const myVote = r ? g.votes.find((v) => v.roundId === r.id && v.playerId === me.id)?.picks ?? {} : {};
-    const reveal = r && r.status === "revealed"
-      ? r.quests.map((q) => ({
+    const feed = r && r.status !== "ended"
+      ? r.quests.filter((q) => this.canSee(g, r, me.id, q.id)).map((q) => ({
           questId: q.id, text: q.text,
-          entries: g.answers.filter((a) => a.roundId === r.id && a.questId === q.id).map((a) => ({
-            playerId: a.playerId, name: g.players.find((p) => p.id === a.playerId)?.name ?? a.playerName, verdict: a.verdict, comment: a.comment, points: a.points, caption: a.caption,
+          entries: g.answers.filter((a) => a.roundId === r.id && a.questId === q.id).sort((a, b) => a.at - b.at).map((a) => ({
+            playerId: a.playerId, name: g.players.find((p) => p.id === a.playerId)?.name ?? a.playerName, verdict: a.verdict, comment: a.comment, points: a.points, caption: a.caption, at: a.at,
             photo: !a.hidden || a.playerId === me.id ? this.photoUrl(code, token, a.photoKey) : null, hidden: a.hidden,
             votes: g.votes.filter((v) => v.roundId === r.id && v.picks[q.id] === a.playerId && v.playerId !== a.playerId).length,
           })),
         }))
-      : null;
+      : [];
     const history = g.rounds.filter((x) => x.id !== r?.id || r.status !== "live").sort((a, b) => b.startedAt - a.startedAt).slice(0, 30).map((x) => ({
-      id: x.id, title: x.story.title, startedAt: x.startedAt, mode: x.mode, status: x.status, questCount: x.quests.length, leaderboard: leaderboard(g, x),
+      id: x.id, title: x.story.title || (x.id.startsWith("d") ? `Daily: ${x.quests[0]?.text ?? ""}` : ""), startedAt: x.startedAt, mode: x.mode, status: x.status, questCount: x.quests.length, leaderboard: leaderboard(g, x),
     }));
+    const daily = g.meta.daily ?? DEFAULT_DAILY;
     return {
       now: t,
       code,
-      me: { id: me.id, name: me.name, isGm },
+      me: { id: me.id, name: me.name, isGm, hasPin: !!me.pinHash, phone: me.phone ? maskPhone(me.phone) : null },
       players: g.players.map((p) => ({ id: p.id, name: p.name, bot: !!p.bot, isGm: p.id === g.meta.gmId })),
       round: roundView,
       myAnswers: mine,
       myVotes: myVote,
       leaderboard: r ? leaderboard(g, r) : [],
-      progress: r ? Object.fromEntries(g.players.map((p) => [p.id, g.answers.filter((a) => a.roundId === r.id && a.playerId === p.id).length])) : {},
       started: r && r.mode === "anytime" ? g.runs.filter((x) => x.roundId === r.id).map((x) => x.playerId) : null,
-      reveal,
+      feed,
       history,
+      daily: { enabled: daily.enabled, startMinute: daily.startMinute, endMinute: daily.endMinute, timezone: daily.timezone },
       setup: isGm ? g.meta.setup : undefined,
+      gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length } : undefined,
       maxAttempts: MAX_ATTEMPTS,
     };
+  }
+}
+
+function parseDailyTz(tz: string) {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
   }
 }

@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import { Api } from "./api.js";
 import { GroupStore, MemoryKV, MemoryPhotos } from "./store.js";
 import { mockJudge } from "./judge.js";
+import { RecordingNotifier } from "./notify.js";
 
 const JPEG = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString("base64");
 const MIN = 60_000;
 
 function setup() {
   let t = Date.UTC(2026, 11, 28, 18, 0);
-  const api = new Api({ store: new GroupStore(new MemoryKV()), photos: new MemoryPhotos(), judge: mockJudge, now: () => t });
+  const notifier = new RecordingNotifier();
+  const store = new GroupStore(new MemoryKV());
+  const api = new Api({ store, photos: new MemoryPhotos(), judge: mockJudge, notifier, now: () => t });
   const call = async (path: string, body: Record<string, unknown> = {}) => {
     const r = await api.handle({ method: "POST", path: "/api" + path, query: {}, body });
     if (r.status !== 200) throw new Error(`${path} ${r.status} ${JSON.stringify(r.json)}`);
@@ -16,7 +19,8 @@ function setup() {
   };
   const state = async (code: string, token: string) => (await api.handle({ method: "GET", path: "/api/state", query: { code, token }, body: {} })).json as Record<string, any>;
   const advance = (m: number) => (t += m * MIN);
-  return { api, call, state, advance };
+  const at = (iso: string) => (t = Date.parse(iso));
+  return { api, call, state, advance, at, notifier, store };
 }
 const SETUP = (mode = "together") => ({ mode, story: { title: "Test", narrator: "", intro: "" }, quests: [
   { text: "A mug", type: "object", after: 0, open: 4 }, { text: "Something red", type: "attribute", after: 2, open: 4 }] });
@@ -24,9 +28,9 @@ const SETUP = (mode = "together") => ({ mode, story: { title: "Test", narrator: 
 describe("hosted game", () => {
   it("runs a together game for two players with a live leaderboard and a reveal", async () => {
     const { call, state, advance, api } = setup();
-    const gm = await call("/groups", { name: "Chris" });
-    const ya = await call("/join", { code: gm.code, name: "Ya Ting" });
-    await expect(call("/join", { code: gm.code, name: "ya ting" })).rejects.toThrow("already has that name");
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    await expect(call("/join", { code: gm.code, name: "ya ting", pin: "1111" })).rejects.toThrow("already has that name");
     await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
 
     let s = await state(gm.code, ya.token);
@@ -39,17 +43,18 @@ describe("hosted game", () => {
     await call("/answer", { code: gm.code, token: gm.token, questId: "q1", image: JPEG });
     s = await state(gm.code, gm.token);
     expect(s.leaderboard.map((r: any) => [r.name, r.total])).toEqual([["Chris", 10], ["Ya Ting", 5]]);
-    expect(s.reveal).toBeNull();
+    expect(s.feed.map((f: any) => f.questId)).toEqual(["q1"]);
 
     // Ya Ting cannot see Chris's photo before the reveal.
     const photo = new URL("http://x" + s.myAnswers.q1.photo).searchParams;
     const peek = await api.handle({ method: "GET", path: "/api/photo", query: { code: gm.code, token: ya.token, key: photo.get("key")! }, body: {} });
     expect(peek.status).toBe(404);
 
+    await expect(call("/vote", { code: gm.code, token: ya.token, questId: "q1", targetId: s.me.id })).rejects.toThrow("Post your own answer first");
     await call("/control", { code: gm.code, token: gm.token, action: "reveal" });
     await call("/vote", { code: gm.code, token: ya.token, questId: "q1", targetId: s.me.id });
     s = await state(gm.code, ya.token);
-    expect(s.reveal[1].entries[0]).toMatchObject({ name: "Chris", votes: 1 });
+    expect(s.feed[1].entries[0]).toMatchObject({ name: "Chris", votes: 1 });
     expect(s.leaderboard[0]).toMatchObject({ name: "Chris", votes: 3, total: 13 });
     const seen = await api.handle({ method: "GET", path: "/api/photo", query: { code: gm.code, token: ya.token, key: photo.get("key")! }, body: {} });
     expect(seen.status).toBe(200);
@@ -58,8 +63,8 @@ describe("hosted game", () => {
 
   it("lets players start an any-time game whenever they like", async () => {
     const { call, state, advance } = setup();
-    const gm = await call("/groups", { name: "Chris" });
-    const ya = await call("/join", { code: gm.code, name: "Ya Ting" });
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
     await call("/start", { code: gm.code, token: gm.token, setup: SETUP("anytime") });
     expect((await state(gm.code, ya.token)).round.quests).toEqual([]);
     advance(60);
@@ -73,7 +78,7 @@ describe("hosted game", () => {
 
   it("moves test players along so one person can watch a whole game", async () => {
     const { call, state, advance } = setup();
-    const gm = await call("/groups", { name: "Chris" });
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
     await call("/bots", { code: gm.code, token: gm.token, count: 2 });
     await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
     advance(10);
@@ -83,13 +88,13 @@ describe("hosted game", () => {
     await call("/control", { code: gm.code, token: gm.token, action: "reveal" });
     advance(1);
     s = await state(gm.code, gm.token);
-    expect(s.reveal[0].entries.every((e: any) => e.photo)).toBe(true);
-    expect(s.reveal.flatMap((q: any) => q.entries).reduce((n: number, e: any) => n + e.votes, 0)).toBeGreaterThan(0);
+    expect(s.feed[0].entries.every((e: any) => e.photo)).toBe(true);
+    expect(s.feed.flatMap((q: any) => q.entries).reduce((n: number, e: any) => n + e.votes, 0)).toBeGreaterThan(0);
   });
 
   it("keeps every game's leaderboard after new games start", async () => {
     const { call, state, advance } = setup();
-    const gm = await call("/groups", { name: "Chris" });
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
     await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
     await call("/answer", { code: gm.code, token: gm.token, questId: "q0", image: JPEG });
     advance(30);
@@ -101,10 +106,82 @@ describe("hosted game", () => {
 
   it("keeps the game master's tools to the game master", async () => {
     const { call } = setup();
-    const gm = await call("/groups", { name: "Chris" });
-    const ya = await call("/join", { code: gm.code, name: "Ya Ting" });
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
     await expect(call("/start", { code: gm.code, token: ya.token, setup: SETUP() })).rejects.toThrow("Only the game master");
     await expect(call("/bots", { code: gm.code, token: ya.token })).rejects.toThrow("Only the game master");
     await expect(call("/answer", { code: gm.code, token: "nope", questId: "q0", image: JPEG })).rejects.toThrow("401");
+  });
+
+  it("shows a player everyone's answers and lets them vote as soon as they've posted", async () => {
+    const { call, state } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    await call("/answer", { code: gm.code, token: gm.token, questId: "q0", image: JPEG });
+    expect((await state(gm.code, ya.token)).feed).toEqual([]);
+    await call("/answer", { code: gm.code, token: ya.token, questId: "q0", image: JPEG });
+    const s = await state(gm.code, ya.token);
+    expect(s.feed[0].entries.map((e: any) => [e.name, !!e.photo])).toEqual([["Chris", true], ["Ya Ting", true]]);
+    await call("/vote", { code: gm.code, token: ya.token, questId: "q0", targetId: gm.playerId });
+    expect((await state(gm.code, gm.token)).leaderboard[0]).toMatchObject({ name: "Chris", votes: 3, total: 13 });
+  });
+
+  it("logs players back in with their PIN and locks after too many wrong tries", async () => {
+    const { call } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    await expect(call("/join", { code: gm.code, name: "Ya Ting", pin: "12" })).rejects.toThrow("4 to 8 digits");
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    const again = await call("/login", { code: gm.code, name: "ya ting", pin: "5678" });
+    expect(again.token).toBe(ya.token);
+    for (let i = 0; i < 8; i++) await expect(call("/login", { code: gm.code, name: "Ya Ting", pin: "0000" })).rejects.toThrow();
+    await expect(call("/login", { code: gm.code, name: "Ya Ting", pin: "5678" })).rejects.toThrow("429");
+  });
+
+  it("opens one random quest each day, notifies, and reveals it at closing time on its own", async () => {
+    const { api, call, state, at, notifier, store } = setup();
+    at("2026-12-29T14:00:00Z"); // 6 am in Vancouver (7 am on systems with stale time zone data)
+    const gm = await call("/groups", { name: "Chris", pin: "1234", timezone: "America/Vancouver" });
+    await call("/me", { code: gm.code, token: gm.token, phone: "604 555 0100" });
+    await call("/daily", { code: gm.code, token: gm.token, siteUrl: "https://example.cloudfront.net", daily: { enabled: true, startMinute: 480, endMinute: 1260, timezone: "America/Vancouver", slackWebhook: "https://hooks.slack.com/services/T0/B0/xyz", sms: true } });
+    expect((await state(gm.code, gm.token)).round).toBeNull();
+
+    at("2026-12-29T16:05:00Z"); // 8:05 am
+    await api.tickAll();
+    await api.tickAll(); // a second tick must not make a second game
+    let s = await state(gm.code, gm.token);
+    expect(s.round).toMatchObject({ id: "d20261229", status: "live", auto: true, questCount: 1 });
+    expect(["object", "attribute", "wild"]).toContain(s.round.quests[0].type);
+    expect(notifier.sent.map((n) => n.channel).sort()).toEqual(["slack", "sms"]);
+    expect(notifier.sent[0]!.text).toContain("https://example.cloudfront.net/?g=" + gm.code);
+    expect(notifier.sent.find((n) => n.channel === "sms")!.to).toBe("+16045550100");
+
+    await call("/answer", { code: gm.code, token: gm.token, questId: "q0", image: JPEG });
+    at("2026-12-30T05:01:00Z"); // 9:01 pm
+    await api.tickAll();
+    s = await state(gm.code, gm.token);
+    expect(s.round.status).toBe("revealed");
+
+    at("2026-12-30T16:10:00Z"); // next morning
+    await api.tickAll();
+    s = await state(gm.code, gm.token);
+    expect(s.round.id).toBe("d20261230");
+    expect(s.history[0]).toMatchObject({ id: "d20261229", status: "revealed" });
+
+    const ins = await api.insights(gm.code, gm.token);
+    expect(ins.days.find((d) => d.day === "2026-12-29")).toMatchObject({ answered: 1, answerRate: 1 });
+    expect((await store.events(gm.code)).map((e) => e.type)).toEqual(expect.arrayContaining(["join", "round_start", "notify", "answer", "round_end"]));
+  });
+
+  it("records the page's own events and turns them into insights", async () => {
+    const { api, call } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    await call("/track", { code: gm.code, token: gm.token, type: "open", props: { src: "sms", bad: { nested: 1 } } });
+    await call("/track", { code: gm.code, token: gm.token, type: "feedback", props: { fun: true } });
+    await expect(call("/track", { code: gm.code, token: gm.token, type: "hack" })).rejects.toThrow("Unknown event");
+    const ins = await api.insights(gm.code, gm.token);
+    expect(ins.days[0]).toMatchObject({ opened: 1, fromNotification: 1, fun: 1 });
+    const csv = await api.handle({ method: "GET", path: "/api/insights.csv", query: { code: gm.code, token: gm.token }, body: {} });
+    expect(csv.bytes!.toString()).toContain("feedback");
   });
 });
