@@ -88,6 +88,8 @@ export interface Player {
   accountId?: string;
   /** Set when the game master added this player or reset their PIN: the secret in their invite link. */
   claim?: string;
+  /** When the game master last texted this player a reminder. */
+  lastRemindAt?: number;
 }
 
 /** One person across games. A device keeps the account token, so any game link opens with one tap. */

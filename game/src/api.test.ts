@@ -292,13 +292,32 @@ describe("hosted game", () => {
     await call("/answer", { code: gm.code, token: gm.token, questId: "q1", image: JPEG });
     notifier.sent = [];
     const r = await call("/notify-now", { code: gm.code, token: gm.token });
-    expect(r.results).toEqual(["Texts: 1 sent"]);
+    expect(r.results).toEqual(["Texts: 1 sent, 1 skipped (already finished)"]);
     expect(notifier.sent.map((n) => n.to)).toEqual(["+16045550111"]);
-    expect(notifier.sent[0]!.text).toContain("Reminder:");
+    expect(notifier.sent[0]!.text).toContain("Hi Ya Ting, reminder:");
     await expect(call("/notify-now", { code: gm.code, token: gm.token })).rejects.toThrow("Wait a couple of minutes");
     advance(3);
     expect((await call("/notify-now", { code: gm.code, token: gm.token })).sent).toBe(1);
     await expect(call("/notify-now", { code: gm.code, token: ya.token })).rejects.toThrow("Only the game master");
+  });
+
+  it("texts one player on the game master's per-player button, and says why a text failed", async () => {
+    const { call, notifier } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    const bo = await call("/join", { code: gm.code, name: "Bo", pin: "1111" });
+    await call("/me", { code: gm.code, token: ya.token, phone: "+16045550111" });
+    await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    const r = await call("/notify-player", { code: gm.code, token: gm.token, playerId: ya.playerId });
+    expect(r.result).toBe("Text sent to Ya Ting");
+    expect(notifier.sent.map((n) => [n.to, n.text.startsWith("Peekapoo: Hi Ya Ting, reminder")])).toEqual([["+16045550111", true]]);
+    await expect(call("/notify-player", { code: gm.code, token: gm.token, playerId: ya.playerId })).rejects.toThrow("just texted");
+    await expect(call("/notify-player", { code: gm.code, token: gm.token, playerId: bo.playerId })).rejects.toThrow("no mobile number");
+
+    // A failure from SNS comes back as a readable reason.
+    notifier.sms = async () => { throw new Error("AuthorizationError: phone number is not verified in the SMS sandbox"); };
+    await call("/me", { code: gm.code, token: bo.token, phone: "+16045550122" });
+    await expect(call("/notify-player", { code: gm.code, token: gm.token, playerId: bo.playerId })).rejects.toThrow("not verified in the SNS SMS sandbox");
   });
 });
 

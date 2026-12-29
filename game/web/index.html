@@ -617,6 +617,12 @@ function playersCard() {
   const v = S.view, list = v.gmPlayers || [], bots = v.players.filter((p) => p.bot);
   const ed = S.editPlayer && list.find((p) => p.id === S.editPlayer);
   const af = S.addForm || (S.addForm = { name: "", phone: "" });
+  const live = v.round && v.round.status === "live";
+  const textOne = async (p) => {
+    const done = busy(`Texting ${p.name}…`);
+    try { const r = await api("/notify-player", { playerId: p.id }); toast(r.result); } catch (e) { toast(e.message); }
+    finally { done(); refresh(true); }
+  };
   const invite = async (p) => {
     const r = await act("/players/invite", { playerId: p.id, siteUrl: location.origin });
     if (r) { S.lastInvite = { name: p.name, link: r.link }; render(true); }
@@ -640,8 +646,9 @@ function playersCard() {
     }
     return h("div", { class: "entry", style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
       h("div", {}, h("b", {}, p.name + (p.isGm ? " (you, game master)" : "")),
-        h("div", { class: "muted" }, `${p.joined ? "Joined" : "Invited, hasn't joined yet"} · ${p.phone ? "texts to " + p.phone : "no number"}`)),
+        h("div", { class: "muted" }, `${p.joined ? "Joined" : "Invited, hasn't joined yet"} · ${p.phone ? "texts to " + p.phone : "no number"}${live && p.finished ? " · finished this game" : ""}`)),
       h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+        live && p.phone ? h("button", { class: "small", onclick: () => textOne(p) }, "Text reminder") : null,
         h("button", { class: "soft small", onclick: () => { S.editPlayer = p.id; S.editForm = { name: p.name, phone: "" }; render(true); } }, "Edit"),
         p.isGm ? null : h("button", { class: "soft small", onclick: () => invite(p) }, p.joined ? "PIN reset link" : "Invite link"),
         p.isGm ? null : h("button", { class: "soft small", onclick: () => ask(`Remove ${p.name}?`, "They leave this game. Their past scores stay on the Scores page.", "Remove", () => act("/players/remove", { playerId: p.id }, `${p.name} removed`)) }, "Remove")));

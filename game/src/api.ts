@@ -110,6 +110,7 @@ export class Api {
       case "/daily": return { status: 200, json: await this.setDaily(code, token, body["daily"], str(body["siteUrl"])) };
       case "/notify-test": return { status: 200, json: await this.notifyTest(code, token) };
       case "/notify-now": return { status: 200, json: await this.notifyNow(code, token) };
+      case "/notify-player": return { status: 200, json: await this.notifyPlayer(code, token, str(body["playerId"])) };
       case "/run": return { status: 200, json: await this.startRun(code, token) };
       case "/answer": return { status: 200, json: await this.answer(code, token, str(body["questId"]), body["image"], body["caption"]) };
       case "/vote": return { status: 200, json: await this.vote(code, token, str(body["questId"]), body["targetId"]) };
@@ -498,7 +499,7 @@ export class Api {
     if (daily.slackWebhook) results.push(await this.d.notifier.slack(daily.slackWebhook, text).then(() => "Slack: sent", (e: Error) => `Slack: failed (${e.message})`));
     if (daily.sms) {
       if (!me.phone) results.push("SMS: add your own number under Me to test it");
-      else results.push(await this.d.notifier.sms(me.phone, text).then(() => `SMS: sent to ${maskPhone(me.phone as string)}`, (e: Error) => `SMS: failed (${e.message})`));
+      else results.push(await this.d.notifier.sms(me.phone, text).then(() => `SMS: AWS accepted a text to ${maskPhone(me.phone as string)}. If it doesn't arrive in a minute, check the SNS sandbox and spend limit`, (e: Error) => `SMS: failed (${e.message})`));
     }
     if (!results.length) throw new GameError("No reminders are set up yet: paste a Slack webhook URL or tick Text players, then press Save");
     return { results };
@@ -577,26 +578,63 @@ export class Api {
       }
     }
     if (daily.sms) {
-      let texted = 0, textFailed = 0;
-      for (const p of g.players) {
-        if (!p.phone || p.bot) continue;
+      let texted = 0, finished = 0;
+      const errors: string[] = [];
+      const withPhone = g.players.filter((p) => p.phone && !p.bot);
+      for (const p of withPhone) {
         // On a reminder, skip people who already answered everything.
-        if (how === "manual" && r.quests.every((q) => g.answers.some((a) => a.roundId === r.id && a.playerId === p.id && a.questId === q.id))) continue;
-        try {
-          const text = p.claim ? `Peekapoo: ${lead}${what}. Join here and pick a PIN: ${this.inviteLink(g, p, "", "sms")} Reply STOP to opt out.` : msg("sms") + " Reply STOP to opt out.";
-          await this.d.notifier.sms(p.phone, text);
-          texted++;
-        } catch (e) {
-          textFailed++;
-          console.warn("sms failed", e);
-        }
+        if (how === "manual" && this.finished(g, r, p.id)) { finished++; continue; }
+        const err = await this.textPlayer(g, r, p, how === "manual");
+        if (err) errors.push(`${p.name}: ${err}`);
+        else texted++;
       }
       sent += texted;
-      failed += textFailed;
-      results.push(`Texts: ${texted} sent${textFailed ? `, ${textFailed} failed (check the SNS sandbox numbers)` : ""}`);
+      failed += errors.length;
+      if (!withPhone.length) results.push("Texts: nobody has a mobile number yet");
+      else results.push([`Texts: ${texted} sent`, finished ? `${finished} skipped (already finished)` : "", errors.length ? `${errors.length} failed: ${errors.join("; ")}` : ""].filter(Boolean).join(", "));
     }
     if (sent || failed) await this.ev(g, "notify", null, r.id, { sent, failed, how });
     return { sent, failed, results };
+  }
+
+  private finished(g: GroupData, r: Round, playerId: string) {
+    return r.quests.every((q) => g.answers.some((a) => a.roundId === r.id && a.playerId === playerId && a.questId === q.id));
+  }
+  /** Sends one player the game's text. Returns an error message, or null when SNS accepted it. */
+  private async textPlayer(g: GroupData, r: Round, p: Player, reminder: boolean): Promise<string | null> {
+    if (!p.phone) return "no mobile number";
+    const first = r.quests[0];
+    if (!first) return "this game has no quests";
+    const closes = hhmm(localParts(Math.max(...r.quests.map((q) => q.closesAt)), this.tz(g)).minute);
+    const what = r.quests.length === 1 ? `today's quest is "${first.text}"` : `a new game is on: ${r.story.title ? `"${r.story.title}", ` : ""}${r.quests.length} quests`;
+    const lead = reminder ? `Hi ${p.name}, reminder: ` : "";
+    const text = p.claim
+      ? `Peekapoo: ${lead}${what}. Join here and pick a PIN: ${this.inviteLink(g, p, "", "sms")} Reply STOP to opt out.`
+      : `Peekapoo: ${lead}${what}. Play before ${closes}: ${this.link(g, "sms")} Reply STOP to opt out.`;
+    try {
+      await this.d.notifier.sms(p.phone, text);
+      return null;
+    } catch (e) {
+      console.warn("sms failed", p.phone, e);
+      const m = (e as Error).message || String(e);
+      return /sandbox|verified|not authorized|AuthorizationError/i.test(m) ? `not verified in the SNS SMS sandbox (${m.slice(0, 80)})` : m.slice(0, 120);
+    }
+  }
+
+  /** The game master texts one player. */
+  async notifyPlayer(code: string, token: string, playerId: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const r = this.live(g);
+    const p = this.player(g, playerId);
+    if (!p.phone) throw new GameError(`${p.name} has no mobile number. Add one with Edit.`);
+    const t = this.now();
+    if (p.lastRemindAt && t - p.lastRemindAt < Api.REMIND_COOLDOWN_MS) throw new GameError(`${p.name} was just texted. Wait a couple of minutes.`, 429);
+    await this.d.store.putPlayer(code, { ...p, lastRemindAt: t });
+    const err = await this.textPlayer(g, r, p, true);
+    await this.ev(g, "notify", null, r.id, { sent: err ? 0 : 1, failed: err ? 1 : 0, how: "player" });
+    if (err) throw new GameError(`Text to ${p.name} failed: ${err}`, 502);
+    return { ok: true, result: `Text sent to ${p.name}${this.finished(g, r, p.id) ? " (they've already finished)" : ""}` };
   }
 
   private static REMIND_COOLDOWN_MS = 2 * 60_000;
@@ -849,7 +887,7 @@ export class Api {
       history,
       daily: { enabled: daily.enabled, startMinute: daily.startMinute, endMinute: daily.endMinute, timezone: daily.timezone },
       setup: isGm ? g.meta.setup : undefined,
-      gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, joined: !!p.pinHash, invited: !!p.claim })) : undefined,
+      gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, joined: !!p.pinHash, invited: !!p.claim, finished: r && r.status === "live" ? this.finished(g, r, p.id) : false })) : undefined,
       gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length, lastRemindAt: g.meta.lastRemindAt ?? null } : undefined,
       maxAttempts: MAX_ATTEMPTS,
     };
