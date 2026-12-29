@@ -16,6 +16,8 @@ The playable game: a public page anyone can open with a link, no accounts.
 - **Seeing others**: once you post your answer you see everyone's photos for that quest, can vote for a favourite, and see the live leaderboard. Before posting, others' photos stay on the server.
 - **Reminders**: when the daily quest opens, it posts to Slack, texts players who added a number under Me, or both. The game master picks.
 - **Insights** (game master): daily answer rate, how many come back the next day, time to answer, drop-off from opening to voting, a one-tap "was this fun?" after each answer, per-player and per-quest tables, and a CSV of every event.
+- **Players** (game master): edit anyone's name or mobile number, remove a player, or add someone yourself. A player you add gets an invite link to choose their PIN; their daily text carries that link until they join. "PIN reset link" lets someone who forgot their PIN choose a new one.
+- **Many games**: a device signs in once. Any game link then joins with one tap, and the Games tab switches between games.
 - Manual games (presets, several quests, any-time runs, test players) still work from the Game master tab.
 
 All commands run from this `game/` folder (Node 22).

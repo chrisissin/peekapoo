@@ -231,5 +231,45 @@ describe("hosted game", () => {
     expect(linked.account).toMatch(/\./);
     expect((await call("/account/link", { code: gm.code, token: gm.token })).account).toBe(linked.account);
   });
+
+  it("lets the game master add, edit and remove players, and invite them by link", async () => {
+    const { api, call, state, at, notifier } = setup();
+    at("2026-12-29T14:00:00Z");
+    const gm = await call("/groups", { name: "Chris", pin: "1234", timezone: "America/Vancouver" });
+    const added = await call("/players/add", { code: gm.code, token: gm.token, name: "Grandma", phone: "604-555-0199", siteUrl: "https://x.cloudfront.net" });
+    expect(added.link).toMatch(new RegExp(`^https://x.cloudfront.net/\\?g=${gm.code}&claim=`));
+    let s = await state(gm.code, gm.token);
+    expect(s.gmPlayers.find((p: any) => p.name === "Grandma")).toMatchObject({ joined: false, invited: true, phone: "+16•••199" });
+
+    // Edit the name and phone; names stay unique.
+    await call("/players/update", { code: gm.code, token: gm.token, playerId: added.playerId, name: "Nana", phone: "+1 778 555 0123" });
+    await expect(call("/players/update", { code: gm.code, token: gm.token, playerId: added.playerId, name: "chris" })).rejects.toThrow("already called");
+    s = await state(gm.code, gm.token);
+    expect(s.gmPlayers.find((p: any) => p.id === added.playerId)).toMatchObject({ name: "Nana", phone: "+17•••123" });
+
+    // The daily text to someone who hasn't joined carries their invite link.
+    await call("/daily", { code: gm.code, token: gm.token, siteUrl: "https://x.cloudfront.net", daily: { enabled: true, startMinute: 300, endMinute: 1260, timezone: "America/Vancouver", sms: true } });
+    expect(notifier.sent.find((n) => n.to === "+17785550123")!.text).toContain("&claim=");
+
+    // Opening the link: pick a PIN, logged in, link used up.
+    const claim = new URL(added.link).searchParams.get("claim")!;
+    expect((await api.handle({ method: "GET", path: "/api/invite", query: { code: gm.code, claim }, body: {} })).json).toMatchObject({ name: "Nana", joined: false });
+    await expect(call("/login", { code: gm.code, name: "Nana", pin: "1111" })).rejects.toThrow("invite link");
+    const nana = await call("/claim", { code: gm.code, claim, pin: "4321" });
+    expect(nana).toMatchObject({ name: "Nana", playerId: added.playerId });
+    await expect(call("/claim", { code: gm.code, claim, pin: "4321" })).rejects.toThrow("already been used");
+    expect((await call("/login", { code: gm.code, name: "Nana", pin: "4321" })).token).toBe(nana.token);
+
+    // Forgotten PIN: a new invite link lets her choose another.
+    const re = await call("/players/invite", { code: gm.code, token: gm.token, playerId: added.playerId, siteUrl: "https://x.cloudfront.net" });
+    await call("/claim", { code: gm.code, claim: new URL(re.link).searchParams.get("claim"), pin: "8888" });
+    expect((await call("/login", { code: gm.code, name: "Nana", pin: "8888" })).token).toBe(nana.token);
+
+    // Only the game master manages players, and can't remove themselves.
+    await expect(call("/players/remove", { code: gm.code, token: nana.token, playerId: gm.playerId })).rejects.toThrow("Only the game master");
+    await expect(call("/players/remove", { code: gm.code, token: gm.token, playerId: gm.playerId })).rejects.toThrow("yourself");
+    await call("/players/remove", { code: gm.code, token: gm.token, playerId: added.playerId });
+    expect((await state(gm.code, gm.token)).gmPlayers.map((p: any) => p.name)).toEqual(["Chris"]);
+  });
 });
 

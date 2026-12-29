@@ -88,6 +88,7 @@ export class Api {
       if (p === "/insights") return { status: 200, json: await this.insights(code, token) };
       if (p === "/insights.csv") return this.eventsCsv(code, token);
       if (p === "/account") return { status: 200, json: await this.accountView(str(query["account"])) };
+      if (p === "/invite") return { status: 200, json: await this.inviteInfo(code, str(query["claim"])) };
       return { status: 404, json: { error: "Not found" } };
     }
     if (method !== "POST") return { status: 404, json: { error: "Not found" } };
@@ -96,6 +97,11 @@ export class Api {
       case "/groups": return { status: 200, json: await this.createGroup(body["name"], body["pin"], str(body["timezone"]), str(body["account"])) };
       case "/join": return { status: 200, json: await this.join(code, body["name"], body["pin"], str(body["account"])) };
       case "/account/link": return { status: 200, json: await this.linkSession(code, token) };
+      case "/claim": return { status: 200, json: await this.claim(code, str(body["claim"]), body["pin"], str(body["account"])) };
+      case "/players/add": return { status: 200, json: await this.addPlayer(code, token, body["name"], body["phone"], str(body["siteUrl"])) };
+      case "/players/update": return { status: 200, json: await this.updatePlayer(code, token, str(body["playerId"]), body) };
+      case "/players/remove": return { status: 200, json: await this.removePlayer(code, token, str(body["playerId"])) };
+      case "/players/invite": return { status: 200, json: await this.reinvite(code, token, str(body["playerId"]), str(body["siteUrl"])) };
       case "/login": return { status: 200, json: await this.login(code, body["name"], body["pin"]) };
       case "/pin": return { status: 200, json: await this.setPin(code, token, body["pin"]) };
       case "/me": return { status: 200, json: await this.setMe(code, token, body["phone"]) };
@@ -268,7 +274,7 @@ export class Api {
     if (!p) throw wrong;
     const t = this.now();
     if (p.lockedUntil && p.lockedUntil > t) throw new GameError("Too many tries. Wait 15 minutes, or ask the game master.", 429);
-    if (!p.pinHash) throw new GameError("This player has no PIN yet. Open the game on the device you joined with and set one under Me.", 401);
+    if (!p.pinHash) throw new GameError(p.claim ? "You haven't picked a PIN yet. Open the invite link from your game master." : "This player has no PIN yet. Open the game on the device you joined with and set one under Me.", 401);
     if (!pinMatches(pin, p.pinHash)) {
       const failed = (p.failedLogins ?? 0) + 1;
       await this.d.store.putPlayer(code, { ...p, failedLogins: failed >= MAX_FAILED_LOGINS ? 0 : failed, lockedUntil: failed >= MAX_FAILED_LOGINS ? t + LOCK_MS : p.lockedUntil });
@@ -337,6 +343,98 @@ export class Api {
       await this.d.store.putPlayer(code, { id: "bot" + id(5), name: botName(existing + i), token: "bot:" + id(18), joinedAt: this.now() + i, bot: true });
     }
     return { ok: true };
+  }
+
+  /* ------------------------------------------------------------ the game master's player list */
+  private inviteLink(g: GroupData, p: Player, siteUrl = "", src = "invite") {
+    return `${siteUrl || g.meta.siteUrl || ""}/?g=${g.meta.code}&claim=${p.claim}&src=${src}`;
+  }
+  private player(g: GroupData, playerId: string): Player {
+    const p = g.players.find((x) => x.id === playerId && !x.bot);
+    if (!p) throw new GameError("No such player", 404);
+    return p;
+  }
+  private nameFree(g: GroupData, name: string, exceptId = "") {
+    if (g.players.some((x) => x.id !== exceptId && x.name.toLowerCase() === name.toLowerCase())) throw new GameError(`Someone in this game is already called ${name}`, 409);
+  }
+
+  /** The game master adds someone who hasn't joined yet. They get an invite link and choose their own PIN. */
+  async addPlayer(code: string, token: string, rawName: unknown, rawPhone: unknown, siteUrl: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const name = cleanName(rawName);
+    this.nameFree(g, name);
+    if (g.players.length >= MAX_PLAYERS) throw new GameError("This game is full");
+    const phone = cleanPhone(rawPhone);
+    const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), claim: id(12), ...(phone ? { phone } : {}) };
+    await this.d.store.putPlayer(code, p);
+    await this.ev(g, "join", p.id, null, { addedBy: "gm" });
+    return { ok: true, playerId: p.id, link: this.inviteLink(g, p, siteUrl) };
+  }
+
+  async updatePlayer(code: string, token: string, playerId: string, body: Record<string, unknown>) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const p = this.player(g, playerId);
+    const next: Player = { ...p };
+    if (body["name"] !== undefined) {
+      next.name = cleanName(body["name"]);
+      this.nameFree(g, next.name, p.id);
+    }
+    if (body["phone"] !== undefined && body["phone"] !== "keep") {
+      const phone = cleanPhone(body["phone"]);
+      if (phone) next.phone = phone;
+      else delete next.phone;
+    }
+    await this.d.store.putPlayer(code, next);
+    return { ok: true };
+  }
+
+  async removePlayer(code: string, token: string, playerId: string) {
+    const g = await this.load(code);
+    const gm = this.gm(g, token);
+    const p = this.player(g, playerId);
+    if (p.id === gm.id) throw new GameError("You can't remove yourself as game master");
+    await this.d.store.delPlayer(code, p.id);
+    const a = p.accountId ? await this.d.store.account(p.accountId) : null;
+    if (a) await this.d.store.putAccount({ ...a, games: a.games.filter((c) => c !== code) });
+    return { ok: true };
+  }
+
+  /** A fresh invite link, which also lets a player who forgot their PIN choose a new one. */
+  async reinvite(code: string, token: string, playerId: string, siteUrl: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const p = { ...this.player(g, playerId), claim: id(12) };
+    await this.d.store.putPlayer(code, p);
+    return { ok: true, link: this.inviteLink(g, p, siteUrl) };
+  }
+
+  async inviteInfo(code: string, claim: string) {
+    const g = await this.load(code);
+    const p = claim ? g.players.find((x) => x.claim && x.claim === claim) : undefined;
+    if (!p) throw new GameError("This invite link has already been used or replaced. Ask the game master for a new one.", 404);
+    return { name: p.name, joined: !!p.pinHash };
+  }
+
+  /** Opens an invite link: the player picks a PIN (or uses their account's) and is logged in. */
+  async claim(code: string, claim: string, rawPin: unknown, accountToken: string) {
+    const g = await this.load(code);
+    const p = claim ? g.players.find((x) => x.claim && x.claim === claim) : undefined;
+    if (!p) throw new GameError("This invite link has already been used or replaced. Ask the game master for a new one.", 404);
+    let acct = accountToken ? await this.accountFrom(accountToken) : null;
+    if (acct && g.players.some((x) => x.accountId === acct!.id && x.id !== p.id)) acct = null; // that device is someone else in this game
+    const pinHash = rawPin !== undefined && str(rawPin) !== "" ? hashPin(cleanPin(rawPin)) : acct?.pinHash;
+    if (!pinHash) throw new GameError("Choose a PIN of 4 to 8 digits");
+    const next: Player = { ...p, pinHash, failedLogins: 0, lockedUntil: 0 };
+    delete next.claim;
+    const a = acct ?? (p.accountId ? await this.d.store.account(p.accountId) : null) ?? (await this.newAccount(p.name, pinHash, code));
+    next.accountId = a.id;
+    await this.d.store.putPlayer(code, next);
+    await this.addGame(a, code);
+    if (!a.pinHash || rawPin !== undefined) await this.d.store.putAccount({ ...a, pinHash });
+    await this.ev(g, "login", p.id, null, { via: "invite" });
+    return this.session(code, next, { ...a, pinHash });
   }
 
   /* ------------------------------------------------------------ the game master */
@@ -473,7 +571,8 @@ export class Api {
       for (const p of g.players) {
         if (!p.phone || p.bot) continue;
         try {
-          await this.d.notifier.sms(p.phone, msg("sms"));
+          const text = p.claim ? `Peekapoo: today's quest is "${q.text}". Join here and pick a PIN: ${this.inviteLink(g, p, "", "sms")} Reply STOP to opt out.` : msg("sms") + " Reply STOP to opt out.";
+          await this.d.notifier.sms(p.phone, text);
           sent++;
         } catch (e) {
           failed++;
@@ -718,6 +817,7 @@ export class Api {
       history,
       daily: { enabled: daily.enabled, startMinute: daily.startMinute, endMinute: daily.endMinute, timezone: daily.timezone },
       setup: isGm ? g.meta.setup : undefined,
+      gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, joined: !!p.pinHash, invited: !!p.claim })) : undefined,
       gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length } : undefined,
       maxAttempts: MAX_ATTEMPTS,
     };

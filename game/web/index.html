@@ -307,6 +307,32 @@ function entryView() {
       h("p", { class: "muted", style: "margin:8px 0 0" }, mode === "login" ? "Use any game's code with your name and PIN. All your games come back." : "You stay logged in on this device, for every game you join. The PIN lets you log in on another device."),
       h("div", { style: "margin-top:16px" }, h("button", { class: "hot wide big", onclick: go }, mode === "new" ? "Start a new game" : mode === "login" ? "Log in" : "Join the game")))];
 }
+function claimView() {
+  const c = S.claimInfo;
+  if (!c) {
+    fetch(`/api/invite?code=${encodeURIComponent(S.code)}&claim=${encodeURIComponent(qs.get("claim"))}`).then(async (r) => {
+      const d = await r.json().catch(() => ({}));
+      S.claimInfo = r.ok ? d : { error: d.error || "This invite link doesn't work." }; render(true);
+    }).catch(() => {});
+    return [h("div", { class: "card center muted", style: "margin-top:40px" }, "Opening your invite…")];
+  }
+  const done = () => { qs.delete("claim"); S.claimInfo = null; };
+  if (c.error) return [h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, "Invite link")), h("div", { class: "card center" }, h("p", {}, c.error), h("button", { class: "wide", onclick: () => { done(); history.replaceState(null, "", `${location.pathname}?g=${S.code}`); render(true); } }, "Continue"))];
+  const pin = h("input", { type: "password", id: "cpin", inputmode: "numeric", maxlength: 8, placeholder: "4 to 8 digits", autocomplete: "new-password", value: S.claimPin || "", oninput: (e) => (S.claimPin = e.target.value) });
+  const go = async () => {
+    try {
+      const r = await api("/claim", { claim: qs.get("claim"), pin: S.claimPin || "" });
+      done(); S.claimPin = ""; saveAccount(r.account, r.accountName); openGame(r.code, r.token); loadGames();
+    } catch (e) { toast(e.message); }
+  };
+  pin.addEventListener("keydown", (e) => e.key === "Enter" && go());
+  return [h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, `Hi ${c.name}!`), h("div", { class: "sub" }, c.joined ? "Choose a new PIN to log back in." : `You've been invited to Peekapoo game ${S.code}.`)),
+    h("div", { class: "card" }, S.account && S.account.name !== c.name ? h("div", { class: "say" }, `This device is signed in as ${S.account.name}. Continuing signs ${c.name} in here instead.`) : null,
+      h("label", { class: "f", for: "cpin" }, c.joined ? "New PIN" : "Choose a PIN (4 to 8 digits)"), pin,
+      h("p", { class: "muted", style: "margin:8px 0 0" }, "You stay logged in on this device. The PIN lets you log in on another one."),
+      h("button", { class: "hot wide big", style: "margin-top:14px", onclick: go }, c.joined ? "Save PIN and log in" : "Join the game"))];
+}
+
 function joinAsView() {
   const nameNeeded = S.joinNeedsName;
   const nameInput = h("input", { type: "text", id: "jname", maxlength: 30, value: S.joinName || "", placeholder: "A name for this game", oninput: (e) => (S.joinName = e.target.value) });
@@ -583,12 +609,56 @@ function dailyCard() {
     h("label", { class: "toggle" }, h("span", {}, h("b", {}, "Text players"), h("div", { class: "muted" }, `${d.smsPlayers} ${d.smsPlayers === 1 ? "player has" : "players have"} added a number under Me`)), h("input", { type: "checkbox", id: "d-sms", checked: f.sms, onchange: set("sms") })),
     h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "hot", onclick: save }, "Save"), h("button", { class: "soft", onclick: test }, "Save and send a test")));
 }
+async function copyText(t, ok) {
+  try { await navigator.clipboard.writeText(t); toast(ok || "Copied"); } catch (_) { prompt("Copy this:", t); }
+}
 function playersCard() {
-  const v = S.view, others = v.players.filter((p) => !p.isGm);
-  return h("div", { class: "card" }, h("h2", {}, `Players · ${v.players.length}`), h("div", { class: "people" }, v.players.map((p) => h("span", { class: "person" }, p.name))),
-    h("p", { class: "muted", style: "margin:12px 0 8px" }, "Test players join, answer each quest at a random moment and vote at the reveal, so you can see a full game on your own."),
+  const v = S.view, list = v.gmPlayers || [], bots = v.players.filter((p) => p.bot);
+  const ed = S.editPlayer && list.find((p) => p.id === S.editPlayer);
+  const af = S.addForm || (S.addForm = { name: "", phone: "" });
+  const invite = async (p) => {
+    const r = await act("/players/invite", { playerId: p.id, siteUrl: location.origin });
+    if (r) { S.lastInvite = { name: p.name, link: r.link }; render(true); }
+  };
+  const add = async () => {
+    if (!af.name.trim()) return toast("Type their name");
+    const r = await act("/players/add", { name: af.name, phone: af.phone, siteUrl: location.origin }, `${af.name.trim()} added`);
+    if (r) { S.lastInvite = { name: af.name.trim(), link: r.link }; S.addForm = null; render(true); }
+  };
+  const row = (p) => {
+    if (ed && ed.id === p.id) {
+      const f = S.editForm;
+      return h("div", { class: "qedit" },
+        h("label", { class: "f", for: "ep-name" }, "Name"), h("input", { type: "text", id: "ep-name", maxlength: 30, value: f.name, oninput: (e) => (f.name = e.target.value) }),
+        h("label", { class: "f", for: "ep-phone" }, p.phone ? `Mobile number (now ${p.phone}; leave empty to keep it)` : "Mobile number for daily texts (optional)"),
+        h("input", { type: "text", id: "ep-phone", inputmode: "tel", placeholder: "+1 604 555 0100", value: f.phone, oninput: (e) => (f.phone = e.target.value) }),
+        h("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap" },
+          h("button", { class: "small", onclick: async () => { if (await act("/players/update", { playerId: p.id, name: f.name, phone: f.phone.trim() ? f.phone : "keep" }, "Saved")) { S.editPlayer = null; render(true); } } }, "Save"),
+          p.phone ? h("button", { class: "soft small", onclick: async () => { if (await act("/players/update", { playerId: p.id, phone: "" }, "Number removed")) { S.editPlayer = null; render(true); } } }, "Remove number") : null,
+          h("button", { class: "soft small", onclick: () => { S.editPlayer = null; render(true); } }, "Cancel")));
+    }
+    return h("div", { class: "entry", style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
+      h("div", {}, h("b", {}, p.name + (p.isGm ? " (you, game master)" : "")),
+        h("div", { class: "muted" }, `${p.joined ? "Joined" : "Invited, hasn't joined yet"} · ${p.phone ? "texts to " + p.phone : "no number"}`)),
+      h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
+        h("button", { class: "soft small", onclick: () => { S.editPlayer = p.id; S.editForm = { name: p.name, phone: "" }; render(true); } }, "Edit"),
+        p.isGm ? null : h("button", { class: "soft small", onclick: () => invite(p) }, p.joined ? "PIN reset link" : "Invite link"),
+        p.isGm ? null : h("button", { class: "soft small", onclick: () => ask(`Remove ${p.name}?`, "They leave this game. Their past scores stay on the Scores page.", "Remove", () => act("/players/remove", { playerId: p.id }, `${p.name} removed`)) }, "Remove")));
+  };
+  return h("div", { class: "card" }, h("h2", {}, `Players · ${list.length}`),
+    list.map(row),
+    S.lastInvite ? h("div", { class: "say", style: "margin-top:14px" }, h("b", {}, `Link for ${S.lastInvite.name}: `), "send it to them. Opening it lets them choose a PIN and join. A new link replaces the old one.",
+      h("div", { class: "row", style: "margin-top:8px" }, h("input", { type: "text", readonly: true, value: S.lastInvite.link, onfocus: (e) => e.target.select() }), h("button", { class: "small", style: "flex:0 0 auto", onclick: () => copyText(S.lastInvite.link, "Link copied") }, "Copy"))) : null,
+    h("h2", { style: "margin-top:20px" }, "Add a player"),
+    h("p", { class: "muted", style: "margin:4px 0 0" }, "Add someone yourself and send them their link. If you add a mobile number, they get the daily text, which includes their link until they join. Only add numbers of people who've agreed to get texts."),
+    h("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap" },
+      h("input", { type: "text", id: "ap-name", maxlength: 30, placeholder: "Name", value: af.name, oninput: (e) => (af.name = e.target.value) }),
+      h("input", { type: "text", id: "ap-phone", inputmode: "tel", placeholder: "Mobile (optional)", value: af.phone, oninput: (e) => (af.phone = e.target.value) }),
+      h("button", { style: "flex:0 0 auto", onclick: add }, "Add")),
+    h("h2", { style: "margin-top:20px" }, "Test players"),
+    h("p", { class: "muted", style: "margin:4px 0 8px" }, bots.length ? `${bots.map((b) => b.name).join(", ")} answer each quest at a random moment and vote, so you can see a full game on your own.` : "Test players join, answer each quest at a random moment and vote, so you can see a full game on your own."),
     h("div", { class: "row" }, h("button", { class: "soft small", onclick: () => act("/bots", { count: 2 }, "Two test players joined") }, "Add 2 test players"),
-      others.length ? h("button", { class: "soft small", onclick: () => ask("Remove everyone else?", "Everyone but you leaves this game. Past scores stay.", "Remove", () => act("/remove-players", {}, "Removed")) }, "Remove everyone else") : null));
+      v.players.length > 1 ? h("button", { class: "soft small", onclick: () => ask("Remove everyone else?", "Everyone but you leaves this game, test players too. Past scores stay.", "Remove", () => act("/remove-players", {}, "Removed")) }, "Remove everyone else") : null));
 }
 function setupView() {
   const d = draft();
@@ -658,7 +728,8 @@ function render(force) {
   if (!force && a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { S.heldRender = true; return; }
   S.heldRender = false;
   renderNav();
-  const view = S.route === "games" && S.account ? gamesView()
+  const view = qs.get("claim") && S.code ? claimView()
+    : S.route === "games" && S.account ? gamesView()
     : !S.token ? (S.account ? (S.code ? joinAsView() : gamesView()) : entryView())
     : !S.view ? [h("div", { class: "card center muted", style: "margin-top:40px" }, "Loading the game…")]
     : S.route === "gm" ? gmView() : S.route === "scores" ? scoresView() : S.route === "me" ? meView() : S.route === "insights" ? insightsView() : playView();

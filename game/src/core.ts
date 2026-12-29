@@ -84,6 +84,8 @@ export interface Player {
   phone?: string;
   /** The account this player belongs to, so one sign-in covers every game. */
   accountId?: string;
+  /** Set when the game master added this player or reset their PIN: the secret in their invite link. */
+  claim?: string;
 }
 
 /** One person across games. A device keeps the account token, so any game link opens with one tap. */
