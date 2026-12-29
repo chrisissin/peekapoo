@@ -400,7 +400,7 @@ export class Api {
       if (!me.phone) results.push("SMS: add your own number under Me to test it");
       else results.push(await this.d.notifier.sms(me.phone, text).then(() => `SMS: sent to ${maskPhone(me.phone as string)}`, (e: Error) => `SMS: failed (${e.message})`));
     }
-    if (!results.length) throw new GameError("Turn on Slack or SMS first");
+    if (!results.length) throw new GameError("No reminders are set up yet: paste a Slack webhook URL or tick Text players, then press Save");
     return { results };
   }
 

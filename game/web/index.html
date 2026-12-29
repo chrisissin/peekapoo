@@ -551,9 +551,22 @@ function dailyCard() {
   const d = S.view.gmDaily;
   const f = S.dailyForm || (S.dailyForm = { enabled: d.enabled, start: toHHMM(d.startMinute), end: toHHMM(d.endMinute), timezone: d.timezone, slack: "", slackSet: d.slackWebhook === "set", sms: d.sms });
   const set = (k) => (e) => { f[k] = e.target.type === "checkbox" ? e.target.checked : e.target.value; };
+  const body = () => ({ siteUrl: location.origin, daily: { enabled: f.enabled, startMinute: fromHHMM(f.start), endMinute: fromHHMM(f.end), timezone: f.timezone, slackWebhook: f.slack.trim() ? f.slack.trim() : f.slackSet ? "keep" : "", sms: f.sms } });
   const save = async () => {
-    const r = await act("/daily", { siteUrl: location.origin, daily: { enabled: f.enabled, startMinute: fromHHMM(f.start), endMinute: fromHHMM(f.end), timezone: f.timezone, slackWebhook: f.slack.trim() ? f.slack.trim() : f.slackSet ? "keep" : "", sms: f.sms } }, f.enabled ? "Daily game is on" : "Daily game is off");
+    const r = await act("/daily", body(), f.enabled ? "Daily game is on" : "Daily game is off");
     if (r) S.dailyForm = null;
+  };
+  // Saves what's in the form first, so the test uses exactly what you see.
+  const test = async () => {
+    if (!f.slack.trim() && !f.slackSet && !f.sms) return toast("Paste a Slack webhook URL or tick Text players first");
+    const done = busy("Sending a test…");
+    try {
+      await api("/daily", body());
+      S.dailyForm = null;
+      const r = await api("/notify-test", {});
+      toast(r.results.join(" · "));
+    } catch (e) { toast(e.message); }
+    finally { done(); await refresh(true); }
   };
   return h("div", { class: "card" }, h("h2", {}, "Daily game"), h("p", { class: "muted", style: "margin:4px 0 0" }, "One random quest a day (a thing, a quality or a wild card). It opens and reveals itself, so you don't need to do anything."),
     h("label", { class: "toggle" }, h("b", {}, "Run a daily game"), h("input", { type: "checkbox", id: "d-on", checked: f.enabled, onchange: set("enabled") })),
@@ -565,7 +578,7 @@ function dailyCard() {
     h("input", { type: "text", id: "d-slack", value: f.slack, placeholder: "https://hooks.slack.com/services/…", oninput: set("slack") }),
     f.slackSet ? h("button", { class: "soft small", style: "margin-top:6px", onclick: () => { f.slackSet = false; f.slack = ""; render(true); } }, "Stop posting to Slack") : null,
     h("label", { class: "toggle" }, h("span", {}, h("b", {}, "Text players"), h("div", { class: "muted" }, `${d.smsPlayers} ${d.smsPlayers === 1 ? "player has" : "players have"} added a number under Me`)), h("input", { type: "checkbox", id: "d-sms", checked: f.sms, onchange: set("sms") })),
-    h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "hot", onclick: save }, "Save"), h("button", { class: "soft", onclick: async () => { const r = await act("/notify-test", {}); if (r) toast(r.results.join(" · ")); } }, "Send a test")));
+    h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "hot", onclick: save }, "Save"), h("button", { class: "soft", onclick: test }, "Save and send a test")));
 }
 function playersCard() {
   const v = S.view, others = v.players.filter((p) => !p.isGm);
