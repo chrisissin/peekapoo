@@ -59,11 +59,11 @@ class PeekapooStack extends Stack {
     const fn = new NodejsFunction(this, "Api", {
       entry: join(root, "src", "lambda.ts"),
       handler: "handler",
-      runtime: Runtime.NODEJS_22_X,
+      runtime: Runtime.NODEJS_24_X,
       memorySize: 512,
       timeout: Duration.seconds(30),
       environment: { TABLE_NAME: table.tableName, PHOTO_BUCKET: photos.bucketName, JUDGE_MODEL_ID: props.judgeModel },
-      bundling: { minify: true, sourceMap: true, target: "node22" },
+      bundling: { minify: true, sourceMap: true, target: "node24" },
     });
     table.grantReadWriteData(fn);
     photos.grantReadWrite(fn);

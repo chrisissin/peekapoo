@@ -5,7 +5,7 @@ import {
   dailyRoundId, defaultSetup, hhmm, insights, isTimely, leaderboard, localParts, newRound, parseDaily, parseSetup, pickDailyQuest,
   questState, questsFor, runOf, unit,
 } from "./core.js";
-import type { Answer, EventType, GameEvent, GroupData, Player, Round } from "./core.js";
+import type { Account, Answer, EventType, GameEvent, GroupData, Player, Round } from "./core.js";
 import type { GroupStore, Photos } from "./store.js";
 import type { JudgeFn } from "./judge.js";
 import type { Notifier } from "./notify.js";
@@ -87,13 +87,15 @@ export class Api {
       if (p === "/photo") return this.photo(code, token, str(query["key"]));
       if (p === "/insights") return { status: 200, json: await this.insights(code, token) };
       if (p === "/insights.csv") return this.eventsCsv(code, token);
+      if (p === "/account") return { status: 200, json: await this.accountView(str(query["account"])) };
       return { status: 404, json: { error: "Not found" } };
     }
     if (method !== "POST") return { status: 404, json: { error: "Not found" } };
     const code = str(body["code"]).toUpperCase(), token = str(body["token"]);
     switch (p) {
-      case "/groups": return { status: 200, json: await this.createGroup(body["name"], body["pin"], str(body["timezone"])) };
-      case "/join": return { status: 200, json: await this.join(code, body["name"], body["pin"]) };
+      case "/groups": return { status: 200, json: await this.createGroup(body["name"], body["pin"], str(body["timezone"]), str(body["account"])) };
+      case "/join": return { status: 200, json: await this.join(code, body["name"], body["pin"], str(body["account"])) };
+      case "/account/link": return { status: 200, json: await this.linkSession(code, token) };
       case "/login": return { status: 200, json: await this.login(code, body["name"], body["pin"]) };
       case "/pin": return { status: 200, json: await this.setPin(code, token, body["pin"]) };
       case "/me": return { status: 200, json: await this.setMe(code, token, body["phone"]) };
@@ -146,38 +148,115 @@ export class Api {
       console.warn("event not saved", type, e);
     }
   }
-  private session(code: string, p: Player) {
-    return { code, token: p.token, playerId: p.id, name: p.name };
+  private session(code: string, p: Player, acct?: Account | null) {
+    return { code, token: p.token, playerId: p.id, name: p.name, ...(acct ? { account: `${acct.id}.${acct.secret}`, accountName: acct.name } : {}) };
+  }
+
+  /* ------------------------------------------------------------ accounts: one sign-in for every game */
+  private async accountFrom(raw: string): Promise<Account | null> {
+    const [aid, secret] = raw.split(".");
+    if (!aid || !secret || !/^[A-Za-z0-9_-]{6,40}$/.test(aid)) return null;
+    const a = await this.d.store.account(aid);
+    if (!a) return null;
+    const x = Buffer.from(secret), y = Buffer.from(a.secret);
+    return x.length === y.length && timingSafeEqual(x, y) ? a : null;
+  }
+  private async newAccount(name: string, pinHash: string | undefined, code: string): Promise<Account> {
+    const a: Account = { id: id(9), secret: id(18), name, games: [code], createdAt: this.now(), ...(pinHash ? { pinHash } : {}) };
+    await this.d.store.putAccount(a);
+    return a;
+  }
+  private async addGame(a: Account, code: string) {
+    if (a.games.includes(code)) return;
+    a.games = [...a.games.filter((c) => c !== code), code].slice(-50);
+    await this.d.store.putAccount(a);
+  }
+  /** Gives a player who joined before accounts existed an account, so their device can open other games without signing in. */
+  private async ensureAccount(code: string, p: Player): Promise<Account> {
+    if (p.accountId) {
+      const a = await this.d.store.account(p.accountId);
+      if (a) {
+        await this.addGame(a, code);
+        return a;
+      }
+    }
+    const a = await this.newAccount(p.name, p.pinHash, code);
+    await this.d.store.putPlayer(code, { ...p, accountId: a.id });
+    return a;
+  }
+
+  async linkSession(code: string, token: string) {
+    const g = await this.load(code);
+    const me = this.me(g, token);
+    return this.session(code, me, await this.ensureAccount(code, me));
+  }
+
+  /** The games a signed-in device can open, with each game's player token. */
+  async accountView(raw: string) {
+    const a = await this.accountFrom(raw);
+    if (!a) throw new GameError("Sign in again", 401);
+    const games = [];
+    const keep: string[] = [];
+    for (const code of [...a.games].reverse()) {
+      const g = await this.d.store.load(code);
+      const p = g?.players.find((x) => x.accountId === a.id);
+      if (!g || !p) continue;
+      keep.unshift(code);
+      const r = currentRound(g);
+      const answered = r ? g.answers.some((x) => x.roundId === r.id && x.playerId === p.id) : false;
+      games.push({ code, token: p.token, name: p.name, isGm: p.id === g.meta.gmId, players: g.players.filter((x) => !x.bot).length,
+        title: r?.story.title || (r?.id.startsWith("d") ? "Daily quest" : "") || "Peekapoo game", live: r?.status === "live", answered, daily: !!g.meta.daily?.enabled });
+    }
+    if (keep.length !== a.games.length) await this.d.store.putAccount({ ...a, games: keep });
+    return { name: a.name, hasPin: !!a.pinHash, games };
   }
 
   /* ------------------------------------------------------------ groups, players and login */
-  async createGroup(rawName: unknown, rawPin: unknown, timezone: string) {
-    const name = cleanName(rawName);
-    const pin = cleanPin(rawPin);
+  async createGroup(rawName: unknown, rawPin: unknown, timezone: string, accountToken = "") {
+    const acct = accountToken ? await this.accountFrom(accountToken) : null;
+    const name = cleanName(rawName || acct?.name);
+    const pinHash = acct?.pinHash ?? hashPin(cleanPin(rawPin));
     const t = this.now();
-    const gm: Player = { id: id(), name, token: id(18), joinedAt: t, pinHash: hashPin(pin) };
+    const gm: Player = { id: id(), name, token: id(18), joinedAt: t, pinHash };
     const daily = { ...DEFAULT_DAILY, ...(timezone && parseDailyTz(timezone) ? { timezone } : {}) };
     for (let i = 0; i < 5; i++) {
       const code = newCode();
       if (await this.d.store.createGroup({ code, createdAt: t, gmId: gm.id, roundId: null, setup: defaultSetup(), daily })) {
+        const a = acct ?? (await this.newAccount(name, pinHash, code));
+        if (acct) await this.addGame(acct, code);
+        gm.accountId = a.id;
         await this.d.store.putPlayer(code, gm);
         const g = (await this.d.store.load(code)) as GroupData;
-        await this.ev(g, "join", gm.id, null, { role: "gm" });
-        return this.session(code, gm);
+        await this.ev(g, "join", gm.id, null, { role: "gm", account: !!acct });
+        return this.session(code, gm, a);
       }
     }
     throw new GameError("Couldn't create a game. Try again.", 503);
   }
 
-  async join(code: string, rawName: unknown, rawPin: unknown) {
+  async join(code: string, rawName: unknown, rawPin: unknown, accountToken = "") {
     const g = await this.load(code);
-    const name = cleanName(rawName);
-    if (g.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) throw new GameError("Someone in this game already has that name. If it's you, log in instead.", 409);
+    const acct = accountToken ? await this.accountFrom(accountToken) : null;
+    if (acct) {
+      const already = g.players.find((p) => p.accountId === acct.id);
+      if (already) {
+        await this.addGame(acct, code);
+        return this.session(code, already, acct);
+      }
+    }
+    const name = cleanName(rawName || acct?.name);
+    if (g.players.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      throw new GameError(acct ? `Someone in this game is already called ${name}. Pick another name for this game.` : "Someone in this game already has that name. If it's you, log in instead.", 409);
+    }
     if (g.players.length >= MAX_PLAYERS) throw new GameError("This game is full");
-    const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), pinHash: hashPin(cleanPin(rawPin)) };
+    const pinHash = acct?.pinHash ?? hashPin(cleanPin(rawPin));
+    const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), pinHash };
+    const a = acct ?? (await this.newAccount(name, pinHash, code));
+    if (acct) await this.addGame(acct, code);
+    p.accountId = a.id;
     await this.d.store.putPlayer(code, p);
-    await this.ev(g, "join", p.id, null, {});
-    return this.session(code, p);
+    await this.ev(g, "join", p.id, null, { account: !!acct });
+    return this.session(code, p, a);
   }
 
   async login(code: string, rawName: unknown, rawPin: unknown) {
@@ -195,15 +274,28 @@ export class Api {
       await this.d.store.putPlayer(code, { ...p, failedLogins: failed >= MAX_FAILED_LOGINS ? 0 : failed, lockedUntil: failed >= MAX_FAILED_LOGINS ? t + LOCK_MS : p.lockedUntil });
       throw wrong;
     }
-    if (p.failedLogins || p.lockedUntil) await this.d.store.putPlayer(code, { ...p, failedLogins: 0, lockedUntil: 0 });
+    const clean = { ...p, failedLogins: 0, lockedUntil: 0 };
+    if (p.failedLogins || p.lockedUntil) await this.d.store.putPlayer(code, clean);
     await this.ev(g, "login", p.id, null, {});
-    return this.session(code, p);
+    return this.session(code, clean, await this.ensureAccount(code, clean));
   }
 
   async setPin(code: string, token: string, rawPin: unknown) {
     const g = await this.load(code);
     const me = this.me(g, token);
-    await this.d.store.putPlayer(code, { ...me, pinHash: hashPin(cleanPin(rawPin)) });
+    const pinHash = hashPin(cleanPin(rawPin));
+    await this.d.store.putPlayer(code, { ...me, pinHash });
+    // One PIN for the person: update every game this account plays.
+    const a = me.accountId ? await this.d.store.account(me.accountId) : null;
+    if (a) {
+      await this.d.store.putAccount({ ...a, pinHash });
+      for (const c of a.games) {
+        if (c === code) continue;
+        const other = await this.d.store.load(c);
+        const p = other?.players.find((x) => x.accountId === a.id);
+        if (p) await this.d.store.putPlayer(c, { ...p, pinHash });
+      }
+    }
     return { ok: true };
   }
 
@@ -223,6 +315,8 @@ export class Api {
     const me = this.me(g, token);
     if (me.id === g.meta.gmId) throw new GameError("The game master can't leave. You can log out instead.");
     await this.d.store.delPlayer(code, me.id);
+    const a = me.accountId ? await this.d.store.account(me.accountId) : null;
+    if (a) await this.d.store.putAccount({ ...a, games: a.games.filter((c) => c !== code) });
     return { ok: true };
   }
 

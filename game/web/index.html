@@ -98,13 +98,49 @@ const PRESETS = {
   lunch: ["Lunch break", "15 min apart, 20 min each", [[0, 20, "object"], [15, 20, "attribute"], [30, 20, "wild"]]],
   day: ["All day", "4 hours apart, 3 hours each", [[0, 180, "attribute"], [240, 180, "object"], [480, 180, "wild"]]],
 };
-const S = { code: (qs.get("g") || "").toUpperCase(), token: null, view: null, offset: 0, route: "play", photo: null, caption: "", retry: new Set(), draft: null, busy: false, error: null };
+let lastJson = "", inflight = false;
+const S = { account: null, games: null, code: (qs.get("g") || "").toUpperCase(), token: null, view: null, offset: 0, route: "play", photo: null, caption: "", retry: new Set(), draft: null, busy: false, error: null };
 const key = (code) => `peekapoo:${code}${SLOT ? ":" + SLOT : ""}`;
 function loadSession() { try { const s = JSON.parse(localStorage.getItem(key(S.code)) || "null"); S.token = s && s.token; } catch (_) { S.token = null; } }
 function saveSession(code, token) { try { localStorage.setItem(key(code), JSON.stringify({ token })); localStorage.setItem("peekapoo:last" + (SLOT ? ":" + SLOT : ""), code); } catch (_) {} }
 function forget() { try { localStorage.removeItem(key(S.code)); } catch (_) {} S.token = null; S.view = null; }
+// One sign-in per device covers every game: the account token lives here, each game's player token beside it.
+const ACCT_KEY = "peekapoo:account" + (SLOT ? ":" + SLOT : "");
+function loadAccount() { try { S.account = JSON.parse(localStorage.getItem(ACCT_KEY) || "null"); } catch (_) { S.account = null; } }
+function saveAccount(token, name) { if (!token) return; S.account = { token, name }; try { localStorage.setItem(ACCT_KEY, JSON.stringify(S.account)); } catch (_) {} }
+function forgetAll() {
+  // Removes this device's sign-in and every game session for this slot (?p=…). Keeps "was it fun?" answers.
+  try {
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith("peekapoo:") || k.startsWith("peekapoo:fb:")) continue;
+      const parts = k.split(":");
+      if ((parts.length === 3 ? parts[2] : "") === SLOT) localStorage.removeItem(k);
+    }
+  } catch (_) {}
+  S.account = null; S.token = null; S.view = null; S.code = ""; S.games = null;
+}
+function openGame(code, token) {
+  S.code = code; S.token = token; saveSession(code, token);
+  history.replaceState(null, "", `${location.pathname}?g=${code}${SLOT ? "&p=" + SLOT : ""}`);
+  S.view = null; lastJson = ""; tick.states = undefined; S.retry.clear(); S.photo = null; S.draft = null; S.dailyForm = null; insightsData = null;
+  location.hash = "#play"; route(); refresh(true);
+}
+/** Restores every game this account plays onto the device. */
+async function loadGames() {
+  if (!S.account) return;
+  try {
+    const r = await fetch(`/api/account?account=${encodeURIComponent(S.account.token)}`);
+    if (r.status === 401) { forgetAll(); return render(true); }
+    const d = await r.json();
+    S.games = d.games;
+    for (const gm of d.games) saveSession(gm.code, gm.token);
+    if (!S.token && S.code) loadSession();
+    render(true);
+  } catch (_) {}
+}
 if (!S.code) { try { S.code = localStorage.getItem("peekapoo:last" + (SLOT ? ":" + SLOT : "")) || ""; } catch (_) {} }
 if (S.code) loadSession();
+loadAccount();
 
 /* ================================================================ helpers */
 function h(tag, props, ...kids) {
@@ -163,7 +199,6 @@ function track(type, props, once) {
 }
 
 /* ================================================================ data */
-let lastJson = "", inflight = false;
 async function refresh(force) {
   if (!S.code || !S.token) { if (force) render(true); return; }   // nothing to poll before joining
   if (inflight && !force) return;
@@ -178,6 +213,7 @@ async function refresh(force) {
     const json = JSON.stringify(data, (k, v) => (k === "now" ? undefined : v));
     const changed = json !== lastJson;
     lastJson = json; S.view = data;
+    if (!S.account && !refresh.linking) { refresh.linking = true; api("/account/link", {}).then((r) => saveAccount(r.account, r.accountName)).catch(() => {}); }
     track("open", { src: qs.get("src") || "direct", phone: isPhone }, "open");
     const prev = tick.states;
     if (changed || force) render(force);
@@ -251,9 +287,10 @@ function entryView() {
       const pin = val("pin");
       const r = mode === "new" ? await api("/groups", { name: val("name"), pin, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone })
         : await api(mode === "login" ? "/login" : "/join", { code: val("code").toUpperCase(), name: val("name"), pin });
-      S.code = r.code; S.token = r.token; saveSession(r.code, r.token);
+      S.code = r.code; S.token = r.token; saveSession(r.code, r.token); saveAccount(r.account, r.accountName);
       history.replaceState(null, "", `${location.pathname}?g=${r.code}${SLOT ? "&p=" + SLOT : ""}${mode === "new" ? "#gm" : ""}`);
       S.error = null; S.form = {}; route(); await refresh(true);
+      if (mode === "login") loadGames();
     } catch (e) {
       if (e.status === 409) { S.entryMode = "login"; render(true); }
       toast(e.message);
@@ -267,9 +304,46 @@ function entryView() {
       mode !== "new" ? field("code", "Game code", "ABC123", { maxlength: 8, autocapitalize: "characters" }) : null,
       field("name", "Your name", "What should we call you?", { maxlength: 30, autocomplete: "nickname" }),
       field("pin", mode === "login" ? "Your PIN" : "Choose a PIN (4 to 8 digits)", "••••", { inputmode: "numeric", maxlength: 8, autocomplete: mode === "login" ? "current-password" : "new-password", type: "password" }),
-      h("p", { class: "muted", style: "margin:8px 0 0" }, mode === "login" ? "Use the name and PIN you joined with." : "You stay logged in on this device. The PIN lets you log in on another one."),
+      h("p", { class: "muted", style: "margin:8px 0 0" }, mode === "login" ? "Use any game's code with your name and PIN. All your games come back." : "You stay logged in on this device, for every game you join. The PIN lets you log in on another device."),
       h("div", { style: "margin-top:16px" }, h("button", { class: "hot wide big", onclick: go }, mode === "new" ? "Start a new game" : mode === "login" ? "Log in" : "Join the game")))];
 }
+function joinAsView() {
+  const nameNeeded = S.joinNeedsName;
+  const nameInput = h("input", { type: "text", id: "jname", maxlength: 30, value: S.joinName || "", placeholder: "A name for this game", oninput: (e) => (S.joinName = e.target.value) });
+  const go = async () => {
+    try {
+      const r = await api("/join", { code: S.code, account: S.account.token, name: nameNeeded ? S.joinName : undefined });
+      S.joinNeedsName = false; saveAccount(r.account, r.accountName); openGame(r.code, r.token); loadGames();
+    } catch (e) {
+      if (e.status === 409) { S.joinNeedsName = true; render(true); }
+      if (e.status === 404) { S.code = ""; history.replaceState(null, "", location.pathname); render(true); }
+      toast(e.message);
+    }
+  };
+  return [h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, `Join game ${S.code}`), h("div", { class: "sub" }, `Signed in as ${S.account.name}`)),
+    h("div", { class: "card" }, nameNeeded ? [h("label", { class: "f", for: "jname" }, "Someone there already has your name. What should this game call you?"), nameInput] : null,
+      h("button", { class: "hot wide big", style: "margin-top:10px", onclick: go }, nameNeeded ? "Join" : `Join as ${S.account.name}`),
+      h("button", { class: "soft wide", style: "margin-top:10px", onclick: () => { S.code = ""; history.replaceState(null, "", location.pathname); render(true); } }, "Not now"))];
+}
+
+function gamesView() {
+  if (!S.games) { loadGames(); }
+  const code = h("input", { type: "text", id: "jcode", maxlength: 8, placeholder: "ABC123", autocapitalize: "characters" });
+  const join = () => { const c = code.value.trim().toUpperCase(); if (!c) return toast("Type a game code"); const known = (S.games || []).find((g) => g.code === c); if (known) return openGame(c, known.token); S.code = c; S.joinNeedsName = false; render(true); };
+  const create = async () => {
+    try { const r = await api("/groups", { account: S.account.token, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }); saveAccount(r.account, r.accountName); openGame(r.code, r.token); location.hash = "#gm"; loadGames(); }
+    catch (e) { toast(e.message); }
+  };
+  const list = (S.games || []).map((g) => h("button", { class: "soft wide", style: "justify-content:space-between;text-align:left;margin-top:8px;min-height:64px", onclick: () => openGame(g.code, g.token) },
+    h("span", {}, h("b", {}, g.title), h("div", { class: "muted" }, `${g.code} · ${g.players} ${g.players === 1 ? "player" : "players"}${g.isGm ? " · you're the game master" : ""}`)),
+    g.live && !g.answered ? h("span", { class: "chip partial" }, "Quest open") : g.live ? h("span", { class: "chip yes" }, "Done today") : null));
+  return [h("div", { class: "band" }, h("h1", {}, `Hi ${S.account.name}`), h("div", { class: "sub" }, "Your games. Open any game link and you join with one tap.")),
+    h("div", { class: "card" }, h("h2", {}, "Your games"), S.games == null ? h("p", { class: "muted" }, "Loading…") : list.length ? list : h("p", { class: "muted" }, "No games yet.")),
+    h("div", { class: "card" }, h("h2", {}, "Join with a code"), h("div", { class: "row", style: "margin-top:10px" }, code, h("button", { style: "flex:0 0 auto", onclick: join }, "Join"))),
+    h("div", { class: "card" }, h("button", { class: "soft wide", onclick: create }, "Start a new game as game master")),
+    h("button", { class: "soft wide", onclick: () => ask("Log out on this device?", "Log back in any time with a game code, your name and your PIN.", "Log out", () => { forgetAll(); render(true); }) }, "Log out")];
+}
+
 /* ================================================================ play */
 function quests() { return (S.view.round && S.view.round.quests) || []; }
 function currentQuest() {
@@ -417,16 +491,16 @@ function meView() {
   const v = S.view, me = v.me;
   const pin = h("input", { type: "password", id: "newpin", inputmode: "numeric", maxlength: 8, placeholder: "4 to 8 digits", autocomplete: "new-password" });
   const phone = h("input", { type: "text", id: "phone", inputmode: "tel", placeholder: me.phone || "+1 604 555 0100", autocomplete: "tel" });
-  const logout = () => ask("Log out on this device?", me.hasPin ? "Log back in any time with the game code, your name and your PIN." : "You haven't set a PIN, so you won't be able to log back in. Set one first.", "Log out", () => { forget(); S.entryMode = "login"; render(true); });
+  const logout = () => ask("Log out on this device?", me.hasPin ? "This logs you out of all your games here. Log back in any time with a game code, your name and your PIN." : "You haven't set a PIN, so you won't be able to log back in. Set one first.", "Log out", () => { forgetAll(); S.entryMode = "login"; history.replaceState(null, "", location.pathname); render(true); });
   return [h("div", { class: "band" }, h("h1", {}, me.name), h("div", { class: "sub" }, `Game ${S.code}${me.isGm ? " · game master" : ""}`)),
-    h("div", { class: "card" }, h("h2", {}, me.hasPin ? "Change your PIN" : "Set a PIN"), h("p", { class: "muted", style: "margin:4px 0 0" }, "With a PIN you can log in on another device, or after logging out."),
+    h("div", { class: "card" }, h("h2", {}, me.hasPin ? "Change your PIN" : "Set a PIN"), h("p", { class: "muted", style: "margin:4px 0 0" }, "One PIN for all your games. With it you can log in on another device, or after logging out."),
       h("div", { class: "row", style: "margin-top:10px" }, pin, h("button", { style: "flex:0 0 auto", onclick: () => act("/pin", { pin: pin.value }, "PIN saved") }, "Save"))),
     h("div", { class: "card" }, h("h2", {}, "Text me when the daily quest opens"), h("p", { class: "muted", style: "margin:4px 0 0" }, me.phone ? `On: we text ${me.phone} once a day when the game master turns on SMS.` : "Add your mobile number to get one text a day when the quest opens. Remove it any time."),
       h("div", { class: "row", style: "margin-top:10px" }, phone, h("button", { style: "flex:0 0 auto", onclick: () => act("/me", { phone: phone.value }, phone.value ? "Number saved" : "Number removed") }, "Save")),
       me.phone ? h("button", { class: "soft small", style: "margin-top:8px", onclick: () => act("/me", { phone: "" }, "Number removed") }, "Stop texts") : null),
     inviteCard(),
     h("div", { class: "card", style: "display:grid;gap:10px" }, h("button", { class: "soft wide", onclick: logout }, "Log out"),
-      me.isGm ? null : h("button", { class: "soft wide", onclick: () => ask("Leave this game?", "Your name is removed. Your past scores stay on the Scores page.", "Leave", async () => { try { await api("/leave", {}); } catch (_) {} forget(); render(true); }) }, "Leave this game"))];
+      me.isGm ? null : h("button", { class: "soft wide", onclick: () => ask("Leave this game?", "Your name is removed. Your past scores stay on the Scores page.", "Leave", async () => { try { await api("/leave", {}); } catch (_) {} forget(); S.code = ""; S.games = null; history.replaceState(null, "", location.pathname); location.hash = "#games"; render(true); }) }, "Leave this game"))];
 }
 
 /* ================================================================ insights */
@@ -558,15 +632,18 @@ function gmView() {
 function renderNav() {
   const v = S.view;
   nav.replaceChildren();
-  if (!v || !S.token) return;
   const tab = (hash, label) => h("a", { href: hash, "aria-current": S.route === hash.slice(1) ? "page" : false }, label);
-  nav.append(tab("#play", "Play"), tab("#scores", "Scores"), v.me.isGm ? tab("#gm", "Game master") : null, v.me.isGm ? tab("#insights", "Insights") : null, tab("#me", "Me"));
+  if (S.account && (S.games ? S.games.length > 1 : true) && S.token) nav.append(tab("#games", "Games"));
+  if (!v || !S.token) return;
+  nav.append(...[tab("#play", "Play"), tab("#scores", "Scores"), v.me.isGm ? tab("#gm", "Game master") : null, v.me.isGm ? tab("#insights", "Insights") : null, tab("#me", "Me")].filter(Boolean));
 }
 function render(force) {
   const a = document.activeElement;
   if (!force && a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
   renderNav();
-  const view = !S.token || !S.view ? (S.token ? [h("div", { class: "card center muted", style: "margin-top:40px" }, "Loading the game…")] : entryView())
+  const view = S.route === "games" && S.account ? gamesView()
+    : !S.token ? (S.account ? (S.code ? joinAsView() : gamesView()) : entryView())
+    : !S.view ? [h("div", { class: "card center muted", style: "margin-top:40px" }, "Loading the game…")]
     : S.route === "gm" ? gmView() : S.route === "scores" ? scoresView() : S.route === "me" ? meView() : S.route === "insights" ? insightsView() : playView();
   const y = scrollY;
   app.replaceChildren(...[].concat(view).filter(Boolean));
@@ -583,7 +660,7 @@ function tick() {
     tick.states = cur;
   }
 }
-function route() { const h = location.hash.slice(1); S.route = ["gm", "scores", "me", "insights"].includes(h) ? h : "play"; render(true); scrollTo(0, 0); }
+function route() { const h = location.hash.slice(1); S.route = ["gm", "scores", "me", "insights", "games"].includes(h) ? h : "play"; render(true); scrollTo(0, 0); }
 addEventListener("hashchange", route);
 addEventListener("focusout", () => setTimeout(() => render(), 60));
 setInterval(tick, 1000);

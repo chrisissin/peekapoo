@@ -82,6 +82,20 @@ export interface Player {
   lockedUntil?: number;
   /** E.164 phone number for SMS reminders, only if the player opted in. */
   phone?: string;
+  /** The account this player belongs to, so one sign-in covers every game. */
+  accountId?: string;
+}
+
+/** One person across games. A device keeps the account token, so any game link opens with one tap. */
+export interface Account {
+  id: string;
+  /** Kept in the account record, like player tokens: the token is "<id>.<secret>". */
+  secret: string;
+  name: string;
+  pinHash?: string;
+  /** Codes of the games this account has joined, newest last. */
+  games: string[];
+  createdAt: number;
 }
 export interface Answer {
   roundId: string;

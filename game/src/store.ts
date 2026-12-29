@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Answer, GameEvent, GroupData, GroupMeta, Player, Round, Run, Vote } from "./core.js";
+import type { Account, Answer, GameEvent, GroupData, GroupMeta, Player, Round, Run, Vote } from "./core.js";
 
 /**
  * Storage is one partition per group: pk "G#<code>", with an item per record.
@@ -14,6 +14,7 @@ import type { Answer, GameEvent, GroupData, GroupMeta, Player, Round, Run, Vote 
  *
  * Analytics events live in their own partition, "E#<code>", so they never slow down a game.
  * Groups with a daily game are listed in the partition "DAILY", one item per group code.
+ * Accounts (one person across games) are "ACCT#<id>" / "META".
  */
 export interface Item {
   sk: string;
@@ -67,6 +68,12 @@ export class GroupStore {
   async events(code: string): Promise<GameEvent[]> {
     return (await this.kv.list(`E#${code}`)).map((i) => i.data as unknown as GameEvent).sort((a, b) => a.t - b.t);
   }
+
+  async account(id: string): Promise<Account | null> {
+    const items = await this.kv.list(`ACCT#${id}`);
+    return (items.find((i) => i.sk === "META")?.data as unknown as Account) ?? null;
+  }
+  putAccount = (a: Account) => this.kv.put(`ACCT#${a.id}`, "META", a);
 
   setDaily = (code: string, on: boolean) => (on ? this.kv.put("DAILY", code, { code }) : this.kv.del("DAILY", code));
   async dailyCodes(): Promise<string[]> {

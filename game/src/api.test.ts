@@ -184,4 +184,52 @@ describe("hosted game", () => {
     const csv = await api.handle({ method: "GET", path: "/api/insights.csv", query: { code: gm.code, token: gm.token }, body: {} });
     expect(csv.bytes!.toString()).toContain("feedback");
   });
+
+  it("lets one signed-in person play several games and join a new one with one tap", async () => {
+    const { api, call } = setup();
+    const fam = await call("/groups", { name: "Chris", pin: "1234" });
+    const team = await call("/groups", { name: "Mark", pin: "9999" });
+    const ya = await call("/join", { code: fam.code, name: "Ya Ting", pin: "5678" });
+    expect(ya.account).toMatch(/\./);
+
+    // A link to another game: joining with the account needs no name or PIN.
+    const again = await call("/join", { code: team.code, account: ya.account });
+    expect(again).toMatchObject({ name: "Ya Ting", account: ya.account });
+    // Opening the same link twice returns the same player, not a second one.
+    expect((await call("/join", { code: team.code, account: ya.account })).playerId).toBe(again.playerId);
+
+    const view = (await api.handle({ method: "GET", path: "/api/account", query: { account: ya.account }, body: {} })).json as any;
+    expect(view.games.map((g: any) => g.code).sort()).toEqual([fam.code, team.code].sort());
+
+    // A new device: logging in to one game brings back the account, and with it every game.
+    const login = await call("/login", { code: team.code, name: "Ya Ting", pin: "5678" });
+    expect(login.account).toBe(ya.account);
+
+    // One PIN for the person: changing it in one game changes it everywhere.
+    await call("/pin", { code: fam.code, token: ya.token, pin: "2468" });
+    await expect(call("/login", { code: team.code, name: "Ya Ting", pin: "5678" })).rejects.toThrow("401");
+    expect((await call("/login", { code: team.code, name: "Ya Ting", pin: "2468" })).token).toBe(again.token);
+
+    // A clashing name in the new game asks for another one.
+    const other = await call("/groups", { name: "Ya Ting", pin: "1111" });
+    await expect(call("/join", { code: other.code, account: ya.account })).rejects.toThrow("Pick another name");
+    expect((await call("/join", { code: other.code, account: ya.account, name: "Ya Ting H" })).name).toBe("Ya Ting H");
+
+    // Leaving a game drops it from the list.
+    await call("/leave", { code: team.code, token: again.token });
+    const after = (await api.handle({ method: "GET", path: "/api/account", query: { account: ya.account }, body: {} })).json as any;
+    expect(after.games.map((g: any) => g.code)).not.toContain(team.code);
+  });
+
+  it("gives players from before accounts an account the first time their device asks", async () => {
+    const { call, store } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const g = (await store.load(gm.code))!;
+    const p = g.players[0]!;
+    await store.putPlayer(gm.code, { ...p, accountId: undefined }); // as if created before accounts
+    const linked = await call("/account/link", { code: gm.code, token: gm.token });
+    expect(linked.account).toMatch(/\./);
+    expect((await call("/account/link", { code: gm.code, token: gm.token })).account).toBe(linked.account);
+  });
 });
+
