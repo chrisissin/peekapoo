@@ -489,14 +489,17 @@ function scoresView() {
 /* ================================================================ me */
 function meView() {
   const v = S.view, me = v.me;
-  const pin = h("input", { type: "password", id: "newpin", inputmode: "numeric", maxlength: 8, placeholder: "4 to 8 digits", autocomplete: "new-password" });
-  const phone = h("input", { type: "text", id: "phone", inputmode: "tel", placeholder: me.phone || "+1 604 555 0100", autocomplete: "tel" });
+  const mf = S.meForm || (S.meForm = { pin: "", phone: "" });
+  const pin = h("input", { type: "password", id: "newpin", inputmode: "numeric", maxlength: 8, placeholder: "4 to 8 digits", autocomplete: "new-password", value: mf.pin, oninput: (e) => (mf.pin = e.target.value) });
+  const phone = h("input", { type: "text", id: "phone", inputmode: "tel", placeholder: me.phone || "+1 604 555 0100", autocomplete: "tel", value: mf.phone, oninput: (e) => (mf.phone = e.target.value) });
+  const savePin = async () => { if (!mf.pin.trim()) return toast("Type a PIN first"); if (await act("/pin", { pin: mf.pin }, "PIN saved")) mf.pin = ""; };
+  const savePhone = async () => { if (!mf.phone.trim()) return toast("Type your mobile number first"); if (await act("/me", { phone: mf.phone }, "Number saved")) mf.phone = ""; };
   const logout = () => ask("Log out on this device?", me.hasPin ? "This logs you out of all your games here. Log back in any time with a game code, your name and your PIN." : "You haven't set a PIN, so you won't be able to log back in. Set one first.", "Log out", () => { forgetAll(); S.entryMode = "login"; history.replaceState(null, "", location.pathname); render(true); });
   return [h("div", { class: "band" }, h("h1", {}, me.name), h("div", { class: "sub" }, `Game ${S.code}${me.isGm ? " · game master" : ""}`)),
     h("div", { class: "card" }, h("h2", {}, me.hasPin ? "Change your PIN" : "Set a PIN"), h("p", { class: "muted", style: "margin:4px 0 0" }, "One PIN for all your games. With it you can log in on another device, or after logging out."),
-      h("div", { class: "row", style: "margin-top:10px" }, pin, h("button", { style: "flex:0 0 auto", onclick: () => act("/pin", { pin: pin.value }, "PIN saved") }, "Save"))),
+      h("div", { class: "row", style: "margin-top:10px" }, pin, h("button", { style: "flex:0 0 auto", onclick: savePin }, "Save"))),
     h("div", { class: "card" }, h("h2", {}, "Text me when the daily quest opens"), h("p", { class: "muted", style: "margin:4px 0 0" }, me.phone ? `On: we text ${me.phone} once a day when the game master turns on SMS.` : "Add your mobile number to get one text a day when the quest opens. Remove it any time."),
-      h("div", { class: "row", style: "margin-top:10px" }, phone, h("button", { style: "flex:0 0 auto", onclick: () => act("/me", { phone: phone.value }, phone.value ? "Number saved" : "Number removed") }, "Save")),
+      h("div", { class: "row", style: "margin-top:10px" }, phone, h("button", { style: "flex:0 0 auto", onclick: savePhone }, "Save")),
       me.phone ? h("button", { class: "soft small", style: "margin-top:8px", onclick: () => act("/me", { phone: "" }, "Number removed") }, "Stop texts") : null),
     inviteCard(),
     h("div", { class: "card", style: "display:grid;gap:10px" }, h("button", { class: "soft wide", onclick: logout }, "Log out"),
@@ -652,7 +655,8 @@ function renderNav() {
 }
 function render(force) {
   const a = document.activeElement;
-  if (!force && a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+  if (!force && a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { S.heldRender = true; return; }
+  S.heldRender = false;
   renderNav();
   const view = S.route === "games" && S.account ? gamesView()
     : !S.token ? (S.account ? (S.code ? joinAsView() : gamesView()) : entryView())
@@ -675,7 +679,9 @@ function tick() {
 }
 function route() { const h = location.hash.slice(1); S.route = ["gm", "scores", "me", "insights", "games"].includes(h) ? h : "play"; render(true); scrollTo(0, 0); }
 addEventListener("hashchange", route);
-addEventListener("focusout", () => setTimeout(() => render(), 60));
+// Catch up on a redraw that waited while someone typed, but never redraw just because a field lost focus:
+// that would swap the form out from under a click on its Save button.
+addEventListener("focusout", () => setTimeout(() => { const a = document.activeElement, typing = a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); if (S.heldRender && !typing) render(); }, 300));
 setInterval(tick, 1000);
 setInterval(() => { if (!document.hidden) refresh(); }, 2500);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
