@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Api } from "./api.js";
 import { GroupStore, MemoryKV, MemoryPhotos } from "./store.js";
 import { mockJudge } from "./judge.js";
-import { RecordingNotifier } from "./notify.js";
+import { FakeSandbox, RecordingNotifier } from "./notify.js";
 
 const JPEG = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]).toString("base64");
 const MIN = 60_000;
@@ -318,6 +318,45 @@ describe("hosted game", () => {
     notifier.sms = async () => { throw new Error("AuthorizationError: phone number is not verified in the SMS sandbox"); };
     await call("/me", { code: gm.code, token: bo.token, phone: "+16045550122" });
     await expect(call("/notify-player", { code: gm.code, token: gm.token, playerId: bo.playerId })).rejects.toThrow("not verified in the SNS SMS sandbox");
+  });
+
+  it("verifies numbers inside the game while the AWS account is in the SMS sandbox", async () => {
+    const { call, state, advance, notifier } = setup();
+    const sandbox = new FakeSandbox();
+    notifier.sandbox = sandbox;
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+
+    // Adding a number texts a code, and texts to it wait until it's verified.
+    expect((await call("/me", { code: gm.code, token: ya.token, phone: "+17785550111" })).verify).toBe("sent");
+    expect((await state(gm.code, ya.token)).me.phoneStatus).toBe("needs_code");
+    await call("/daily", { code: gm.code, token: gm.token, daily: { enabled: false, startMinute: 480, endMinute: 1260, timezone: "UTC", sms: true } });
+    const started = await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    expect(started.notified).toEqual(["Texts: 0 sent, 1 skipped (number not verified yet)"]);
+    await expect(call("/notify-player", { code: gm.code, token: gm.token, playerId: ya.playerId })).rejects.toThrow("isn't verified yet");
+
+    await expect(call("/phone/verify", { code: gm.code, token: ya.token, otp: "000000" })).rejects.toThrow("doesn't match");
+    await expect(call("/phone/code", { code: gm.code, token: ya.token })).rejects.toThrow("Wait a minute");
+    advance(2);
+    await call("/phone/code", { code: gm.code, token: ya.token }); // a fresh code
+    await call("/phone/verify", { code: gm.code, token: ya.token, otp: sandbox.codes.get("+17785550111") });
+    expect((await state(gm.code, ya.token)).me.phoneStatus).toBe("verified");
+    expect((await call("/notify-player", { code: gm.code, token: gm.token, playerId: ya.playerId })).result).toBe("Text sent to Ya Ting");
+
+    // The game master can verify a number they added, with the code the player reads out.
+    const nana = await call("/players/add", { code: gm.code, token: gm.token, name: "Nana", phone: "+16045550199" });
+    expect(nana.verify).toBe("sent");
+    await call("/phone/verify", { code: gm.code, token: gm.token, playerId: nana.playerId, otp: sandbox.codes.get("+16045550199") });
+    expect((await state(gm.code, gm.token)).gmPlayers.find((p: any) => p.name === "Nana").phoneStatus).toBe("verified");
+    await expect(call("/phone/verify", { code: gm.code, token: ya.token, playerId: nana.playerId, otp: "123456" })).rejects.toThrow("Only the game master");
+
+    // A number verified outside the game (say, from the AWS CLI) is picked up without a new code.
+    sandbox.done.add("+16045550100");
+    expect((await call("/me", { code: gm.code, token: gm.token, phone: "+16045550100" })).verify).toBe("not_needed");
+
+    // Out of the sandbox, nobody needs a code.
+    sandbox.on = false;
+    expect((await call("/players/add", { code: gm.code, token: gm.token, name: "Bo", phone: "+16045550133" })).verify).toBe("not_needed");
   });
 });
 

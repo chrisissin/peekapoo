@@ -90,6 +90,10 @@ export interface Player {
   claim?: string;
   /** When the game master last texted this player a reminder. */
   lastRemindAt?: number;
+  /** The phone passed SNS sandbox verification. Only matters while the AWS account is in the sandbox. */
+  phoneVerified?: boolean;
+  /** When a verification code was last texted, to slow down repeats. */
+  codeSentAt?: number;
 }
 
 /** One person across games. A device keeps the account token, so any game link opens with one tap. */

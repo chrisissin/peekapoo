@@ -68,7 +68,10 @@ class PeekapooStack extends Stack {
     table.grantReadWriteData(fn);
     photos.grantReadWrite(fn);
     // SMS reminders through SNS. A new account starts in the SNS SMS sandbox: verify each number there first.
-    fn.addToRolePolicy(new PolicyStatement({ actions: ["sns:Publish"], resources: ["*"] }));
+    fn.addToRolePolicy(new PolicyStatement({
+      actions: ["sns:Publish", "sns:GetSMSSandboxAccountStatus", "sns:ListSMSSandboxPhoneNumbers", "sns:CreateSMSSandboxPhoneNumber", "sns:DeleteSMSSandboxPhoneNumber", "sns:VerifySMSSandboxPhoneNumber"],
+      resources: ["*"],
+    }));
     // Opens and closes daily games.
     new Rule(this, "DailyTick", { schedule: Schedule.rate(Duration.minutes(5)), targets: [new LambdaFunction(fn)] });
     if (props.judgeModel) {

@@ -105,6 +105,8 @@ export class Api {
       case "/login": return { status: 200, json: await this.login(code, body["name"], body["pin"]) };
       case "/pin": return { status: 200, json: await this.setPin(code, token, body["pin"]) };
       case "/me": return { status: 200, json: await this.setMe(code, token, body["phone"]) };
+      case "/phone/code": return { status: 200, json: await this.phoneCode(code, token, str(body["playerId"])) };
+      case "/phone/verify": return { status: 200, json: await this.phoneVerify(code, token, str(body["playerId"]), str(body["otp"])) };
       case "/start": return { status: 200, json: await this.start(code, token, body["setup"]) };
       case "/control": return { status: 200, json: await this.control(code, token, str(body["action"])) };
       case "/daily": return { status: 200, json: await this.setDaily(code, token, body["daily"], str(body["siteUrl"])) };
@@ -312,10 +314,15 @@ export class Api {
     const me = this.me(g, token);
     const phone = cleanPhone(rawPhone);
     const next: Player = { ...me };
-    if (phone) next.phone = phone;
-    else delete next.phone;
+    if (phone) {
+      if (phone !== me.phone) next.phoneVerified = false;
+      next.phone = phone;
+    } else {
+      delete next.phone;
+      delete next.phoneVerified;
+    }
     await this.d.store.putPlayer(code, next);
-    return { ok: true };
+    return { ok: true, ...(phone ? await this.startVerification(code, next) : {}) };
   }
 
   async leave(code: string, token: string) {
@@ -360,6 +367,74 @@ export class Api {
     if (g.players.some((x) => x.id !== exceptId && x.name.toLowerCase() === name.toLowerCase())) throw new GameError(`Someone in this game is already called ${name}`, 409);
   }
 
+  /* ------------------------------------------------------------ phone verification (the AWS SMS sandbox) */
+  private async sandboxOn(): Promise<boolean> {
+    const sb = this.d.notifier.sandbox;
+    if (!sb) return false;
+    try {
+      return await sb.inSandbox();
+    } catch (e) {
+      console.warn("sandbox status unknown", e);
+      return false;
+    }
+  }
+  private phoneStatus(p: Player, sandbox: boolean): "none" | "verified" | "needs_code" {
+    return !p.phone ? "none" : !sandbox || p.phoneVerified ? "verified" : "needs_code";
+  }
+  /** After a number is added or changed: in the sandbox, text it a code (unless SNS already knows it). */
+  private async startVerification(code: string, p: Player): Promise<{ verify: "sent" | "not_needed" | "failed"; reason?: string }> {
+    if (!p.phone || p.phoneVerified) return { verify: "not_needed" };
+    const sb = this.d.notifier.sandbox;
+    if (!sb || !(await this.sandboxOn())) return { verify: "not_needed" };
+    try {
+      if ((await sb.verified()).has(p.phone)) {
+        await this.d.store.putPlayer(code, { ...p, phoneVerified: true });
+        return { verify: "not_needed" };
+      }
+      await sb.sendCode(p.phone);
+      await this.d.store.putPlayer(code, { ...p, codeSentAt: this.now() });
+      return { verify: "sent" };
+    } catch (e) {
+      console.warn("sandbox code failed", e);
+      return { verify: "failed", reason: (e as Error).message.slice(0, 120) };
+    }
+  }
+  /** The player themselves, or the game master acting for a player. */
+  private target(g: GroupData, token: string, playerId: string): Player {
+    const me = this.me(g, token);
+    if (!playerId || playerId === me.id) return me;
+    if (me.id !== g.meta.gmId) throw new GameError("Only the game master can do that", 403);
+    return this.player(g, playerId);
+  }
+
+  async phoneCode(code: string, token: string, playerId: string) {
+    const g = await this.load(code);
+    const p = this.target(g, token, playerId);
+    if (!p.phone) throw new GameError("Add a mobile number first");
+    if (p.codeSentAt && this.now() - p.codeSentAt < 60_000) throw new GameError("A code was just sent. Wait a minute before asking for another.", 429);
+    const r = await this.startVerification(code, { ...p, phoneVerified: false });
+    if (r.verify === "failed") throw new GameError(`AWS couldn't send a code: ${r.reason}`, 502);
+    return { ok: true, ...r };
+  }
+
+  async phoneVerify(code: string, token: string, playerId: string, otp: string) {
+    const g = await this.load(code);
+    const p = this.target(g, token, playerId);
+    if (!p.phone) throw new GameError("Add a mobile number first");
+    if (!/^\d{4,8}$/.test(otp.trim())) throw new GameError("Type the code from the text message");
+    const sb = this.d.notifier.sandbox;
+    if (sb && (await this.sandboxOn())) {
+      try {
+        await sb.verify(p.phone, otp);
+      } catch (e) {
+        const m = (e as Error).message;
+        throw new GameError(/match|invalid|incorrect|expired|verification/i.test(m) ? "That code doesn't match, or it expired. Check the text, or send a new code." : `AWS couldn't check the code: ${m.slice(0, 100)}`);
+      }
+    }
+    await this.d.store.putPlayer(code, { ...p, phoneVerified: true });
+    return { ok: true };
+  }
+
   /** The game master adds someone who hasn't joined yet. They get an invite link and choose their own PIN. */
   async addPlayer(code: string, token: string, rawName: unknown, rawPhone: unknown, siteUrl: string) {
     const g = await this.load(code);
@@ -371,7 +446,7 @@ export class Api {
     const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), claim: id(12), ...(phone ? { phone } : {}) };
     await this.d.store.putPlayer(code, p);
     await this.ev(g, "join", p.id, null, { addedBy: "gm" });
-    return { ok: true, playerId: p.id, link: this.inviteLink(g, p, siteUrl) };
+    return { ok: true, playerId: p.id, link: this.inviteLink(g, p, siteUrl), ...(phone ? await this.startVerification(code, p) : {}) };
   }
 
   async updatePlayer(code: string, token: string, playerId: string, body: Record<string, unknown>) {
@@ -383,13 +458,20 @@ export class Api {
       next.name = cleanName(body["name"]);
       this.nameFree(g, next.name, p.id);
     }
+    let phoneChanged = false;
     if (body["phone"] !== undefined && body["phone"] !== "keep") {
       const phone = cleanPhone(body["phone"]);
-      if (phone) next.phone = phone;
-      else delete next.phone;
+      if (phone) {
+        phoneChanged = phone !== p.phone;
+        if (phoneChanged) next.phoneVerified = false;
+        next.phone = phone;
+      } else {
+        delete next.phone;
+        delete next.phoneVerified;
+      }
     }
     await this.d.store.putPlayer(code, next);
-    return { ok: true };
+    return { ok: true, ...(phoneChanged ? await this.startVerification(code, next) : {}) };
   }
 
   async removePlayer(code: string, token: string, playerId: string) {
@@ -578,12 +660,17 @@ export class Api {
       }
     }
     if (daily.sms) {
-      let texted = 0, finished = 0;
+      let texted = 0, finished = 0, unverified = 0;
       const errors: string[] = [];
       const withPhone = g.players.filter((p) => p.phone && !p.bot);
+      const sandbox = withPhone.length ? await this.sandboxOn() : false;
+      const ok = sandbox ? await this.d.notifier.sandbox!.verified().catch(() => new Set<string>()) : null;
       for (const p of withPhone) {
         // On a reminder, skip people who already answered everything.
         if (how === "manual" && this.finished(g, r, p.id)) { finished++; continue; }
+        // In the AWS SMS sandbox, only verified numbers can get texts.
+        if (ok && !ok.has(p.phone as string)) { unverified++; continue; }
+        if (ok && !p.phoneVerified) await this.d.store.putPlayer(g.meta.code, { ...p, phoneVerified: true });
         const err = await this.textPlayer(g, r, p, how === "manual");
         if (err) errors.push(`${p.name}: ${err}`);
         else texted++;
@@ -591,7 +678,7 @@ export class Api {
       sent += texted;
       failed += errors.length;
       if (!withPhone.length) results.push("Texts: nobody has a mobile number yet");
-      else results.push([`Texts: ${texted} sent`, finished ? `${finished} skipped (already finished)` : "", errors.length ? `${errors.length} failed: ${errors.join("; ")}` : ""].filter(Boolean).join(", "));
+      else results.push([`Texts: ${texted} sent`, finished ? `${finished} skipped (already finished)` : "", unverified ? `${unverified} skipped (number not verified yet)` : "", errors.length ? `${errors.length} failed: ${errors.join("; ")}` : ""].filter(Boolean).join(", "));
     }
     if (sent || failed) await this.ev(g, "notify", null, r.id, { sent, failed, how });
     return { sent, failed, results };
@@ -628,6 +715,9 @@ export class Api {
     const r = this.live(g);
     const p = this.player(g, playerId);
     if (!p.phone) throw new GameError(`${p.name} has no mobile number. Add one with Edit.`);
+    if ((await this.sandboxOn()) && !p.phoneVerified && !(await this.d.notifier.sandbox!.verified()).has(p.phone)) {
+      throw new GameError(`${p.name}'s number isn't verified yet. Press Verify on their row, then ask them for the code.`);
+    }
     const t = this.now();
     if (p.lastRemindAt && t - p.lastRemindAt < Api.REMIND_COOLDOWN_MS) throw new GameError(`${p.name} was just texted. Wait a couple of minutes.`, 429);
     await this.d.store.putPlayer(code, { ...p, lastRemindAt: t });
@@ -851,6 +941,7 @@ export class Api {
     const t = this.now();
     const isGm = me.id === g.meta.gmId;
     const r = currentRound(g);
+    const sandbox = g.players.some((p) => p.phone && !p.phoneVerified) ? await this.sandboxOn() : false;
     const roundView = r && {
       id: r.id, status: r.status, mode: r.mode, story: r.story, startedAt: r.startedAt, auto: r.id.startsWith("d"),
       myRunStartedAt: runOf(g, r.id, me.id)?.startedAt ?? null,
@@ -876,7 +967,7 @@ export class Api {
     return {
       now: t,
       code,
-      me: { id: me.id, name: me.name, isGm, hasPin: !!me.pinHash, phone: me.phone ? maskPhone(me.phone) : null },
+      me: { id: me.id, name: me.name, isGm, hasPin: !!me.pinHash, phone: me.phone ? maskPhone(me.phone) : null, phoneStatus: this.phoneStatus(me, sandbox) },
       players: g.players.map((p) => ({ id: p.id, name: p.name, bot: !!p.bot, isGm: p.id === g.meta.gmId })),
       round: roundView,
       myAnswers: mine,
@@ -887,8 +978,8 @@ export class Api {
       history,
       daily: { enabled: daily.enabled, startMinute: daily.startMinute, endMinute: daily.endMinute, timezone: daily.timezone },
       setup: isGm ? g.meta.setup : undefined,
-      gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, joined: !!p.pinHash, invited: !!p.claim, finished: r && r.status === "live" ? this.finished(g, r, p.id) : false })) : undefined,
-      gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length, lastRemindAt: g.meta.lastRemindAt ?? null } : undefined,
+      gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, phoneStatus: this.phoneStatus(p, sandbox), joined: !!p.pinHash, invited: !!p.claim, finished: r && r.status === "live" ? this.finished(g, r, p.id) : false })) : undefined,
+      gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length, lastRemindAt: g.meta.lastRemindAt ?? null, smsSandbox: sandbox } : undefined,
       maxAttempts: MAX_ATTEMPTS,
     };
   }

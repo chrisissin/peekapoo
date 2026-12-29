@@ -3,7 +3,7 @@ import { DynamoDBDocumentClient, PutCommand, QueryCommand, DeleteCommand } from 
 import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
-import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
+import { SNSClient, PublishCommand, GetSMSSandboxAccountStatusCommand, ListSMSSandboxPhoneNumbersCommand, CreateSMSSandboxPhoneNumberCommand, DeleteSMSSandboxPhoneNumberCommand, VerifySMSSandboxPhoneNumberCommand } from "@aws-sdk/client-sns";
 import type { Notifier } from "./notify.js";
 import { postToSlack } from "./notify.js";
 import type { Item, KV, Photos } from "./store.js";
@@ -71,10 +71,42 @@ export function bedrockJudge(modelId: string): JudgeFn {
 /** Slack through its webhook, SMS through Amazon SNS. New AWS accounts can only text numbers verified in the SNS sandbox. */
 export function awsNotifier(): Notifier {
   const sns = new SNSClient({});
+  let cached: { at: number; value: boolean } | null = null;
   return {
     slack: postToSlack,
     async sms(phone, text) {
       await sns.send(new PublishCommand({ PhoneNumber: phone, Message: text, MessageAttributes: { "AWS.SNS.SMS.SMSType": { DataType: "String", StringValue: "Transactional" } } }));
+    },
+    sandbox: {
+      async inSandbox() {
+        if (cached && Date.now() - cached.at < 10 * 60_000) return cached.value;
+        const r = await sns.send(new GetSMSSandboxAccountStatusCommand({}));
+        cached = { at: Date.now(), value: r.IsInSandbox !== false };
+        return cached.value;
+      },
+      async verified() {
+        const out = new Set<string>();
+        let next: string | undefined;
+        do {
+          const r = await sns.send(new ListSMSSandboxPhoneNumbersCommand({ NextToken: next }));
+          for (const n of r.PhoneNumbers ?? []) if (n.Status === "Verified" && n.PhoneNumber) out.add(n.PhoneNumber);
+          next = r.NextToken;
+        } while (next);
+        return out;
+      },
+      async sendCode(phone) {
+        try {
+          await sns.send(new CreateSMSSandboxPhoneNumberCommand({ PhoneNumber: phone, LanguageCode: "en-US" }));
+        } catch (e) {
+          // A number already pending: start over so a fresh code goes out.
+          if (!/exist/i.test(String((e as Error).message))) throw e;
+          await sns.send(new DeleteSMSSandboxPhoneNumberCommand({ PhoneNumber: phone }));
+          await sns.send(new CreateSMSSandboxPhoneNumberCommand({ PhoneNumber: phone, LanguageCode: "en-US" }));
+        }
+      },
+      async verify(phone, code) {
+        await sns.send(new VerifySMSSandboxPhoneNumberCommand({ PhoneNumber: phone, OneTimePassword: code.trim() }));
+      },
     },
   };
 }

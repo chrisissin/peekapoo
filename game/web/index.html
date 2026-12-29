@@ -519,13 +519,18 @@ function meView() {
   const pin = h("input", { type: "password", id: "newpin", inputmode: "numeric", maxlength: 8, placeholder: "4 to 8 digits", autocomplete: "new-password", value: mf.pin, oninput: (e) => (mf.pin = e.target.value) });
   const phone = h("input", { type: "text", id: "phone", inputmode: "tel", placeholder: me.phone || "+1 604 555 0100", autocomplete: "tel", value: mf.phone, oninput: (e) => (mf.phone = e.target.value) });
   const savePin = async () => { if (!mf.pin.trim()) return toast("Type a PIN first"); if (await act("/pin", { pin: mf.pin }, "PIN saved")) mf.pin = ""; };
-  const savePhone = async () => { if (!mf.phone.trim()) return toast("Type your mobile number first"); if (await act("/me", { phone: mf.phone }, "Number saved")) mf.phone = ""; };
+  const savePhone = async () => {
+    if (!mf.phone.trim()) return toast("Type your mobile number first");
+    const r = await act("/me", { phone: mf.phone });
+    if (r) { mf.phone = ""; toast(r.verify === "sent" ? "Number saved. We texted you a code to verify it." : r.verify === "failed" ? "Number saved, but AWS couldn't text a code: " + (r.reason || "") : "Number saved"); }
+  };
   const logout = () => ask("Log out on this device?", me.hasPin ? "This logs you out of all your games here. Log back in any time with a game code, your name and your PIN." : "You haven't set a PIN, so you won't be able to log back in. Set one first.", "Log out", () => { forgetAll(); S.entryMode = "login"; history.replaceState(null, "", location.pathname); render(true); });
   return [h("div", { class: "band" }, h("h1", {}, me.name), h("div", { class: "sub" }, `Game ${S.code}${me.isGm ? " · game master" : ""}`)),
     h("div", { class: "card" }, h("h2", {}, me.hasPin ? "Change your PIN" : "Set a PIN"), h("p", { class: "muted", style: "margin:4px 0 0" }, "One PIN for all your games. With it you can log in on another device, or after logging out."),
       h("div", { class: "row", style: "margin-top:10px" }, pin, h("button", { style: "flex:0 0 auto", onclick: savePin }, "Save"))),
     h("div", { class: "card" }, h("h2", {}, "Text me when the daily quest opens"), h("p", { class: "muted", style: "margin:4px 0 0" }, me.phone ? `On: we text ${me.phone} once a day when the game master turns on SMS.` : "Add your mobile number to get one text a day when the quest opens. Remove it any time."),
       h("div", { class: "row", style: "margin-top:10px" }, phone, h("button", { style: "flex:0 0 auto", onclick: savePhone }, "Save")),
+      me.phone && me.phoneStatus === "needs_code" ? verifyBox("", "you", me.phone) : null,
       me.phone ? h("button", { class: "soft small", style: "margin-top:8px", onclick: () => act("/me", { phone: "" }, "Number removed") }, "Stop texts") : null),
     inviteCard(),
     h("div", { class: "card", style: "display:grid;gap:10px" }, h("button", { class: "soft wide", onclick: logout }, "Log out"),
@@ -610,6 +615,23 @@ function dailyCard() {
     h("label", { class: "toggle" }, h("span", {}, h("b", {}, "Text players"), h("div", { class: "muted" }, `${d.smsPlayers} ${d.smsPlayers === 1 ? "player has" : "players have"} added a number under Me`)), h("input", { type: "checkbox", id: "d-sms", checked: f.sms, onchange: set("sms") })),
     h("div", { class: "row", style: "margin-top:8px" }, h("button", { class: "hot", onclick: save }, "Save"), h("button", { class: "soft", onclick: test }, "Save and send a test")));
 }
+/** Code entry for a number in the AWS SMS sandbox. `playerId` empty = my own number. */
+function verifyBox(playerId, who, phone) {
+  const k = "v:" + (playerId || "me");
+  const vf = (S.verifyForm = S.verifyForm || {});
+  const go = async () => {
+    if (!(vf[k] || "").trim()) return toast("Type the code from the text");
+    if (await act("/phone/verify", { playerId, otp: vf[k] }, `${who === "you" ? "Your" : who + "'s"} number is verified`)) { vf[k] = ""; if (playerId) S.verifyPlayer = null; }
+  };
+  const again = () => act("/phone/code", { playerId }, `New code texted to ${phone}`);
+  return h("div", { class: "say", style: "margin-top:10px" },
+    h("b", {}, "Verify this number. "), who === "you" ? `We texted a code to ${phone}. Type it here.` : `We texted a code to ${who}'s phone (${phone}). Ask them for it and type it here.`,
+    h("span", { class: "muted" }, " AWS needs this once per phone while your account is in its SMS sandbox."),
+    h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" },
+      h("input", { type: "text", id: "otp-" + (playerId || "me"), inputmode: "numeric", autocomplete: "one-time-code", maxlength: 8, placeholder: "123456", value: vf[k] || "", oninput: (e) => (vf[k] = e.target.value), onkeydown: (e) => e.key === "Enter" && go() }),
+      h("button", { class: "small", style: "flex:0 0 auto", onclick: go }, "Verify"),
+      h("button", { class: "soft small", style: "flex:0 0 auto", onclick: again }, "Send a new code")));
+}
 async function copyText(t, ok) {
   try { await navigator.clipboard.writeText(t); toast(ok || "Copied"); } catch (_) { prompt("Copy this:", t); }
 }
@@ -630,7 +652,7 @@ function playersCard() {
   const add = async () => {
     if (!af.name.trim()) return toast("Type their name");
     const r = await act("/players/add", { name: af.name, phone: af.phone, siteUrl: location.origin }, `${af.name.trim()} added`);
-    if (r) { S.lastInvite = { name: af.name.trim(), link: r.link }; S.addForm = null; render(true); }
+    if (r) { S.lastInvite = { name: af.name.trim(), link: r.link }; if (r.verify === "sent") S.verifyPlayer = r.playerId; S.addForm = null; render(true); }
   };
   const row = (p) => {
     if (ed && ed.id === p.id) {
@@ -640,15 +662,17 @@ function playersCard() {
         h("label", { class: "f", for: "ep-phone" }, p.phone ? `Mobile number (now ${p.phone}; leave empty to keep it)` : "Mobile number for daily texts (optional)"),
         h("input", { type: "text", id: "ep-phone", inputmode: "tel", placeholder: "+1 604 555 0100", value: f.phone, oninput: (e) => (f.phone = e.target.value) }),
         h("div", { class: "row", style: "margin-top:10px;flex-wrap:wrap" },
-          h("button", { class: "small", onclick: async () => { if (await act("/players/update", { playerId: p.id, name: f.name, phone: f.phone.trim() ? f.phone : "keep" }, "Saved")) { S.editPlayer = null; render(true); } } }, "Save"),
+          h("button", { class: "small", onclick: async () => { const r = await act("/players/update", { playerId: p.id, name: f.name, phone: f.phone.trim() ? f.phone : "keep" }, "Saved"); if (r) { S.editPlayer = null; if (r.verify === "sent") S.verifyPlayer = p.id; render(true); } } }, "Save"),
           p.phone ? h("button", { class: "soft small", onclick: async () => { if (await act("/players/update", { playerId: p.id, phone: "" }, "Number removed")) { S.editPlayer = null; render(true); } } }, "Remove number") : null,
           h("button", { class: "soft small", onclick: () => { S.editPlayer = null; render(true); } }, "Cancel")));
     }
     return h("div", { class: "entry", style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
-      h("div", {}, h("b", {}, p.name + (p.isGm ? " (you, game master)" : "")),
-        h("div", { class: "muted" }, `${p.joined ? "Joined" : "Invited, hasn't joined yet"} · ${p.phone ? "texts to " + p.phone : "no number"}${live && p.finished ? " · finished this game" : ""}`)),
+      h("div", { style: "flex:1 1 260px" }, h("b", {}, p.name + (p.isGm ? " (you, game master)" : "")),
+        h("div", { class: "muted" }, `${p.joined ? "Joined" : "Invited, hasn't joined yet"} · ${p.phone ? "texts to " + p.phone + (p.phoneStatus === "needs_code" ? " (not verified yet)" : "") : "no number"}${live && p.finished ? " · finished this game" : ""}`),
+        S.verifyPlayer === p.id || (p.isGm && p.phoneStatus === "needs_code") ? verifyBox(p.isGm ? "" : p.id, p.isGm ? "you" : p.name, p.phone) : null),
       h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
-        live && p.phone ? h("button", { class: "small", onclick: () => textOne(p) }, "Text reminder") : null,
+        p.phoneStatus === "needs_code" && !p.isGm && S.verifyPlayer !== p.id ? h("button", { class: "small", onclick: async () => { S.verifyPlayer = p.id; const r = await act("/phone/code", { playerId: p.id }); if (r && r.verify === "not_needed") { S.verifyPlayer = null; toast(`${p.name}'s number is already verified`); } } }, "Verify") : null,
+        live && p.phone && p.phoneStatus !== "needs_code" ? h("button", { class: "small", onclick: () => textOne(p) }, "Text reminder") : null,
         h("button", { class: "soft small", onclick: () => { S.editPlayer = p.id; S.editForm = { name: p.name, phone: "" }; render(true); } }, "Edit"),
         p.isGm ? null : h("button", { class: "soft small", onclick: () => invite(p) }, p.joined ? "PIN reset link" : "Invite link"),
         p.isGm ? null : h("button", { class: "soft small", onclick: () => ask(`Remove ${p.name}?`, "They leave this game. Their past scores stay on the Scores page.", "Remove", () => act("/players/remove", { playerId: p.id }, `${p.name} removed`)) }, "Remove")));

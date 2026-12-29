@@ -54,7 +54,7 @@ The first deploy takes a few minutes (CloudFront). Region comes from the profile
 
 **SMS** (Amazon SNS). New AWS accounts are in the SNS SMS sandbox: they can only text numbers you have verified.
 
-1. AWS console → SNS (same region as the game) → Text messaging (SMS) → Sandbox destination phone numbers → add and verify each player's number.
+1. Each number needs a one-time code while the account is in the sandbox. The game handles it: when a player adds their number under Me, AWS texts them a code and they type it in. When you add or edit someone's number as game master, press Verify on their row and type the code they read out to you. (Up to 10 numbers in the sandbox.)
 2. Set a monthly SMS spend limit in Text messaging preferences (the default is $1).
 3. Players add their number under Me; turn on "Text players" in the Daily game card.
 
