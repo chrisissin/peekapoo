@@ -1,11 +1,11 @@
 import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import {
   CLIENT_EVENTS, DEFAULT_DAILY, GameError, MAX_ATTEMPTS, MAX_PLAYERS, POINTS,
-  applyJudgeRules, botAnswerTime, botComment, botName, botPhotoSvg, botVerdict, cleanCaption, cleanName, cleanProps, currentRound,
+  applyJudgeRules, botAnswerTime, botComment, botReply, botName, botPhotoSvg, botVerdict, cleanCaption, cleanName, cleanProps, currentRound,
   dailyRoundId, defaultSetup, hhmm, insights, isTimely, leaderboard, localParts, newRound, parseDaily, parseSetup, pickDailyQuest,
   questState, questsFor, runOf, unit,
 } from "./core.js";
-import type { Account, Answer, EventType, GameEvent, GroupData, Player, Round } from "./core.js";
+import type { Account, Answer, Comment, EventType, GameEvent, GroupData, Player, Round } from "./core.js";
 import type { GroupStore, Photos } from "./store.js";
 import type { JudgeFn } from "./judge.js";
 import type { Notifier } from "./notify.js";
@@ -90,6 +90,7 @@ export class Api {
       if (p === "/insights.csv") return this.eventsCsv(code, token);
       if (p === "/account") return { status: 200, json: await this.accountView(str(query["account"])) };
       if (p === "/invite") return { status: 200, json: await this.inviteInfo(code, str(query["claim"])) };
+      if (p === "/preview") return { status: 200, json: await this.preview(code, str(query["claim"])) };
       return { status: 404, json: { error: "Not found" } };
     }
     if (method !== "POST") return { status: 404, json: { error: "Not found" } };
@@ -117,6 +118,8 @@ export class Api {
       case "/run": return { status: 200, json: await this.startRun(code, token) };
       case "/answer": return { status: 200, json: await this.answer(code, token, str(body["questId"]), body["image"], body["caption"]) };
       case "/vote": return { status: 200, json: await this.vote(code, token, str(body["questId"]), body["targetId"]) };
+      case "/comment": return { status: 200, json: await this.comment(code, token, str(body["questId"]), str(body["targetId"]), body["text"]) };
+      case "/comment/delete": return { status: 200, json: await this.deleteComment(code, token, str(body["id"])) };
       case "/track": return { status: 200, json: await this.track(code, token, str(body["type"]), body["props"]) };
       case "/leave": return { status: 200, json: await this.leave(code, token) };
       case "/bots": return { status: 200, json: await this.addBots(code, token, body["count"]) };
@@ -261,13 +264,14 @@ export class Api {
       throw new GameError(acct ? `Someone in this game is already called ${name}. Pick another name for this game.` : "Someone in this game already has that name. If it's you, log in instead.", 409);
     }
     if (g.players.length >= MAX_PLAYERS) throw new GameError("This game is full");
-    const pinHash = acct?.pinHash ?? hashPin(cleanPin(rawPin));
-    const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), pinHash };
+    // A PIN is optional at first, so a new player can try the game before signing up. They pick one after playing.
+    const pinHash = acct?.pinHash ?? (str(rawPin).trim() ? hashPin(cleanPin(rawPin)) : undefined);
+    const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), ...(pinHash ? { pinHash } : {}) };
     const a = acct ?? (await this.newAccount(name, pinHash, code));
     if (acct) await this.addGame(acct, code);
     p.accountId = a.id;
     await this.d.store.putPlayer(code, p);
-    await this.ev(g, "join", p.id, null, { account: !!acct });
+    await this.ev(g, "join", p.id, null, { account: !!acct, pin: !!pinHash });
     return this.session(code, p, a);
   }
 
@@ -300,7 +304,7 @@ export class Api {
     // One PIN for the person: update every game this account plays.
     const a = me.accountId ? await this.d.store.account(me.accountId) : null;
     if (a) {
-      await this.d.store.putAccount({ ...a, pinHash });
+      await this.d.store.putAccount({ ...a, pinHash }); // one PIN for the person, across games
       for (const c of a.games) {
         if (c === code) continue;
         const other = await this.d.store.load(c);
@@ -512,6 +516,35 @@ export class Api {
     return { ok: true, link: this.inviteLink(g, p, siteUrl) };
   }
 
+  /** What a new visitor sees before joining: who's playing, today's quest, who has already found it. No photos. */
+  async preview(code: string, claim: string) {
+    const g = await this.load(code);
+    const t = this.now();
+    const r = currentRound(g);
+    const people = g.players.filter((p) => !p.bot);
+    const gm = people.find((p) => p.id === g.meta.gmId);
+    const invited = claim ? g.players.find((p) => p.claim && p.claim === claim) : undefined;
+    const live = r && r.status === "live";
+    const open = live && r.mode === "together" ? r.quests.filter((q) => questState(q, t) === "open") : [];
+    const posted = live ? [...new Set(g.answers.filter((a) => a.roundId === r.id).map((a) => a.playerId))].map((pid) => g.players.find((p) => p.id === pid)).filter((p): p is Player => !!p && !p.bot).map((p) => p.name) : [];
+    const daily = g.meta.daily ?? DEFAULT_DAILY;
+    await this.ev(g, "welcome", invited?.id ?? null, r?.id ?? null, { invite: !!invited });
+    return {
+      gm: gm?.name ?? null,
+      title: (r?.story.title || g.meta.setup.story.title) || "",
+      players: people.map((p) => p.name).slice(0, 8),
+      playerCount: people.length,
+      invitedName: invited?.name ?? null,
+      inviteJoined: !!invited?.pinHash,
+      quest: open[0] ? { text: open[0].text, type: open[0].type, closesAt: open[0].closesAt } : null,
+      anytime: !!(live && r.mode === "anytime"),
+      questCount: r?.quests.length ?? 0,
+      posted,
+      next: daily.enabled ? { opens: hhmm(daily.startMinute), closes: hhmm(daily.endMinute) } : null,
+      now: t,
+    };
+  }
+
   async inviteInfo(code: string, claim: string) {
     const g = await this.load(code);
     const p = claim ? g.players.find((x) => x.claim && x.claim === claim) : undefined;
@@ -526,17 +559,16 @@ export class Api {
     if (!p) throw new GameError("This invite link has already been used or replaced. Ask the game master for a new one.", 404);
     let acct = accountToken ? await this.accountFrom(accountToken) : null;
     if (acct && g.players.some((x) => x.accountId === acct!.id && x.id !== p.id)) acct = null; // that device is someone else in this game
-    const pinHash = rawPin !== undefined && str(rawPin) !== "" ? hashPin(cleanPin(rawPin)) : acct?.pinHash;
-    if (!pinHash) throw new GameError("Choose a PIN of 4 to 8 digits");
-    const next: Player = { ...p, pinHash, failedLogins: 0, lockedUntil: 0 };
+    const pinHash = rawPin !== undefined && str(rawPin) !== "" ? hashPin(cleanPin(rawPin)) : acct?.pinHash ?? p.pinHash;
+    const next: Player = { ...p, failedLogins: 0, lockedUntil: 0, ...(pinHash ? { pinHash } : {}) };
     delete next.claim;
     const a = acct ?? (p.accountId ? await this.d.store.account(p.accountId) : null) ?? (await this.newAccount(p.name, pinHash, code));
     next.accountId = a.id;
     await this.d.store.putPlayer(code, next);
     await this.addGame(a, code);
-    if (!a.pinHash || rawPin !== undefined) await this.d.store.putAccount({ ...a, pinHash });
-    await this.ev(g, "login", p.id, null, { via: "invite" });
-    return this.session(code, next, { ...a, pinHash });
+    if (pinHash && (!a.pinHash || rawPin !== undefined)) await this.d.store.putAccount({ ...a, pinHash });
+    await this.ev(g, "login", p.id, null, { via: "invite", pin: !!pinHash });
+    return this.session(code, next, { ...a, ...(pinHash ? { pinHash } : {}) });
   }
 
   /* ------------------------------------------------------------ the game master */
@@ -837,6 +869,38 @@ export class Api {
     return { ok: true };
   }
 
+  static MAX_COMMENTS_PER_ANSWER = 50;
+  /** Comment on someone's answer. Same rule as seeing it: post your own answer to that quest first, or wait for the reveal. */
+  async comment(code: string, token: string, questId: string, targetId: string, rawText: unknown) {
+    const g = await this.load(code);
+    const me = this.me(g, token);
+    const r = currentRound(g);
+    if (!r || r.status === "ended") throw new GameError("This game is over");
+    if (!this.canSee(g, r, me.id, questId)) throw new GameError("Post your own answer first, then you can comment");
+    if (!g.answers.some((a) => a.roundId === r.id && a.questId === questId && a.playerId === targetId)) throw new GameError("Nothing to comment on there");
+    const text = typeof rawText === "string" ? rawText.replace(/[\u0000-\u001f\u007f]/g, " ").trim().replace(/\s+/g, " ").slice(0, 200) : "";
+    if (!text) throw new GameError("Type a comment first");
+    const on = g.comments.filter((c) => c.roundId === r.id && c.questId === questId && c.targetId === targetId);
+    if (on.length >= Api.MAX_COMMENTS_PER_ANSWER) throw new GameError("That photo has lots of comments already");
+    const last = g.comments.filter((c) => c.authorId === me.id).at(-1);
+    if (last && this.now() - last.at < 2_000) throw new GameError("Slow down a little");
+    const c: Comment = { id: this.now().toString(36) + id(3), roundId: r.id, questId, targetId, authorId: me.id, authorName: me.name, text, at: this.now() };
+    await this.d.store.putComment(code, c);
+    await this.ev(g, "comment", me.id, r.id, { questId, own: targetId === me.id, length: text.length });
+    return { ok: true, id: c.id };
+  }
+
+  /** The author or the game master can delete a comment. */
+  async deleteComment(code: string, token: string, commentId: string) {
+    const g = await this.load(code);
+    const me = this.me(g, token);
+    const c = g.comments.find((x) => x.id === commentId);
+    if (!c) throw new GameError("That comment is already gone", 404);
+    if (c.authorId !== me.id && me.id !== g.meta.gmId) throw new GameError("You can only delete your own comments", 403);
+    await this.d.store.delComment(code, c);
+    return { ok: true };
+  }
+
   async track(code: string, token: string, type: string, rawProps: unknown) {
     const g = await this.load(code);
     const me = this.me(g, token);
@@ -919,6 +983,16 @@ export class Api {
           g.answers.push(a);
         }
       }
+      // Test players leave one friendly comment on someone else's photo, a little after answering.
+      if (r.status === "live" && !g.comments.some((c) => c.roundId === r.id && c.authorId === b.id)) {
+        const mine = g.answers.find((a) => a.roundId === r.id && a.playerId === b.id);
+        const other = mine && g.answers.find((a) => a.roundId === r.id && a.questId === mine.questId && a.playerId !== b.id);
+        if (mine && other && t >= mine.at + 25_000) {
+          const c: Comment = { id: t.toString(36) + id(3), roundId: r.id, questId: other.questId, targetId: other.playerId, authorId: b.id, authorName: b.name, text: botReply(b.id, other.playerId), at: t };
+          await this.d.store.putComment(code, c);
+          g.comments.push(c);
+        }
+      }
       // Test players vote on what they can see, a little after answering.
       if (r.status !== "ended" && !g.votes.some((v) => v.roundId === r.id && v.playerId === b.id)) {
         const picks: Record<string, string> = {};
@@ -984,6 +1058,9 @@ export class Api {
             playerId: a.playerId, name: g.players.find((p) => p.id === a.playerId)?.name ?? a.playerName, verdict: a.verdict, comment: a.comment, points: a.points, caption: a.caption, at: a.at,
             photo: !a.hidden || a.playerId === me.id ? this.photoUrl(code, token, a.photoKey) : null, hidden: a.hidden,
             votes: g.votes.filter((v) => v.roundId === r.id && v.picks[q.id] === a.playerId && v.playerId !== a.playerId).length,
+            comments: g.comments.filter((c) => c.roundId === r.id && c.questId === q.id && c.targetId === a.playerId).map((c) => ({
+              id: c.id, name: g.players.find((p) => p.id === c.authorId)?.name ?? c.authorName, text: c.text, at: c.at, mine: c.authorId === me.id, canDelete: c.authorId === me.id || isGm,
+            })),
           })),
         }))
       : [];

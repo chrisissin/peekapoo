@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { Account, Answer, GameEvent, GroupData, GroupMeta, Player, Round, Run, Vote } from "./core.js";
+import type { Account, Answer, Comment, GameEvent, GroupData, GroupMeta, Player, Round, Run, Vote } from "./core.js";
 
 /**
  * Storage is one partition per group: pk "G#<code>", with an item per record.
@@ -10,6 +10,7 @@ import type { Account, Answer, GameEvent, GroupData, GroupMeta, Player, Round, R
  *   A#<round>#<player>#<quest>    answer
  *   U#<round>#<player>            any-time run start
  *   V#<round>#<player>            votes
+ *   C#<round>#<comment id>        comments on answers
  * One query loads a whole group, which stays small (30 players, a few rounds a day).
  *
  * Analytics events live in their own partition, "E#<code>", so they never slow down a game.
@@ -51,6 +52,7 @@ export class GroupStore {
       answers: of<Answer>("A#"),
       runs: of<Run>("U#"),
       votes: of<Vote>("V#"),
+      comments: of<Comment>("C#").sort((a, b) => a.at - b.at),
     };
   }
 
@@ -80,11 +82,15 @@ export class GroupStore {
     return (await this.kv.list("DAILY")).map((i) => i.sk);
   }
   putVote = (code: string, v: Vote) => this.kv.put(pk(code), `V#${v.roundId}#${v.playerId}`, v);
+  putComment = (code: string, c: Comment) => this.kv.put(pk(code), `C#${c.roundId}#${c.id}`, c);
+  delComment = (code: string, c: Comment) => this.kv.del(pk(code), `C#${c.roundId}#${c.id}`);
+
   /** Deletes everything a player left in a group: the player, their answers, runs and votes. */
   async purgePlayer(code: string, g: GroupData, playerId: string) {
     for (const a of g.answers.filter((x) => x.playerId === playerId)) await this.kv.del(pk(code), `A#${a.roundId}#${a.playerId}#${a.questId}`);
     for (const r of g.runs.filter((x) => x.playerId === playerId)) await this.kv.del(pk(code), `U#${r.roundId}#${r.playerId}`);
     for (const v of g.votes.filter((x) => x.playerId === playerId)) await this.kv.del(pk(code), `V#${v.roundId}#${v.playerId}`);
+    for (const c of g.comments.filter((x) => x.authorId === playerId || x.targetId === playerId)) await this.kv.del(pk(code), `C#${c.roundId}#${c.id}`);
     await this.kv.del(pk(code), `P#${playerId}`);
   }
 }

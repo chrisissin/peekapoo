@@ -256,6 +256,18 @@ function feedbackRow(q) {
   row.append(h("span", { class: "muted", style: "align-self:center" }, "Was this quest fun?"), h("button", { class: "soft small", onclick: () => say(true) }, "Fun"), h("button", { class: "soft small", onclick: () => say(false) }, "Meh"));
   return row;
 }
+function pinAfterPlay() {
+  if (!S.view || S.view.me.hasPin) return null;
+  const box = h("div", { class: "say", style: "text-align:left;margin-top:12px" });
+  const pin = h("input", { type: "password", inputmode: "numeric", maxlength: 8, placeholder: "4 to 8 digits", autocomplete: "new-password" });
+  const save = async () => {
+    try { await api("/pin", { pin: pin.value }); box.replaceChildren(h("b", {}, "PIN saved. "), "You can now log in on any device."); refresh(true); }
+    catch (e) { toast(e.message); }
+  };
+  box.append(h("b", {}, "Keep your points: "), "pick a PIN so you can play on another phone or computer too.",
+    h("div", { class: "row", style: "margin-top:8px" }, pin, h("button", { class: "small", style: "flex:0 0 auto", onclick: save }, "Save")));
+  return box;
+}
 function showResult(q, a, left) {
   const title = { yes: "Nailed it!", partial: "Close enough", no: "Not quite" }[a.verdict];
   const pts = h("div", { class: "pts" }, "+0");
@@ -265,6 +277,7 @@ function showResult(q, a, left) {
     h("div", { class: "muted" }, a.timely ? "In the first half of the time: on track for the bonus" : "Answered late in the window, so no on-time bonus"),
     h("div", { class: "say", style: "text-align:left" }, h("b", {}, narrator() + ": "), a.comment),
     feedbackRow(q),
+    pinAfterPlay(),
     h("div", { style: "display:grid;gap:10px;margin-top:12px" },
       h("button", { class: "wide big", onclick: close }, a.verdict === "yes" ? "See what everyone posted" : "Keep this one"),
       a.verdict !== "yes" && left > 0 ? h("button", { class: "soft wide", onclick: () => { S.retry.add(q.id); close(); } }, `Try another photo (${left} left)`) : null)));
@@ -307,6 +320,59 @@ function entryView() {
       h("p", { class: "muted", style: "margin:8px 0 0" }, mode === "login" ? "Use any game's code with your name and PIN. All your games come back." : "You stay logged in on this device, for every game you join. The PIN lets you log in on another device."),
       h("div", { style: "margin-top:16px" }, h("button", { class: "hot wide big", onclick: go }, mode === "new" ? "Start a new game" : mode === "login" ? "Log in" : "Join the game")))];
 }
+/* A newcomer's first screen: what this is, who's in, today's quest, and one button to play. No form first. */
+function welcomeView() {
+  const claim = qs.get("claim") || "";
+  const pkey = S.code + ":" + claim;
+  if (!S.preview || S.preview.key !== pkey) {
+    if (!welcomeView.loading) {
+      welcomeView.loading = true;
+      fetch(`/api/preview?code=${encodeURIComponent(S.code)}&claim=${encodeURIComponent(claim)}`).then(async (r) => {
+        const d = await r.json().catch(() => ({}));
+        S.preview = r.ok ? { key: pkey, ...d } : { key: pkey, error: d.error || "This game link doesn't work." };
+        welcomeView.loading = false; render(true);
+      }).catch(() => { welcomeView.loading = false; });
+    }
+    return [h("div", { class: "card center muted", style: "margin-top:40px" }, "Opening the game…")];
+  }
+  const pv = S.preview;
+  if (pv.error) return [h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, "Peekapoo")), h("div", { class: "card center" }, h("p", {}, pv.error), h("button", { class: "wide", onclick: () => { S.code = ""; qs.delete("claim"); history.replaceState(null, "", location.pathname); render(true); } }, "Continue"))];
+  if (claim && pv.inviteJoined) return claimView(); // a PIN reset link
+  const invited = claim && pv.invitedName;
+  const close = pv.quest ? new Date(pv.quest.closesAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : null;
+  const nameInput = h("input", { type: "text", id: "wname", maxlength: 30, placeholder: "Your first name", autocomplete: "given-name", value: S.welcomeName || "", oninput: (e) => (S.welcomeName = e.target.value) });
+  const play = async () => {
+    try {
+      const r = invited ? await api("/claim", { claim }) : await api("/join", { code: S.code, name: S.welcomeName || "" });
+      qs.delete("claim"); S.preview = null; S.welcomeName = "";
+      saveAccount(r.account, r.accountName); openGame(r.code, r.token); loadGames();
+    } catch (e) {
+      if (e.status === 409) toast("Someone in this game already has that name. Add your last initial, or log in if it's you.");
+      else toast(e.message);
+    }
+  };
+  nameInput.addEventListener("keydown", (e) => e.key === "Enter" && play());
+  const others = pv.players.filter((n) => n !== pv.invitedName);
+  const step = (n, title, body) => h("div", { style: "display:flex;gap:12px;align-items:flex-start;margin-top:12px" },
+    h("div", { class: "display", style: "flex:0 0 34px;height:34px;border-radius:50%;background:var(--sun);color:var(--sun-ink);display:grid;place-items:center" }, n),
+    h("div", {}, h("b", {}, title), h("div", { class: "muted" }, body)));
+  return [
+    h("div", { class: "band center" }, svg(MASCOT), h("h1", { style: "margin-top:8px" }, invited ? `Hi ${pv.invitedName}!` : "Peekapoo"),
+      h("div", { class: "sub" }, `${pv.gm || "A friend"} invited you to ${pv.title ? `“${pv.title}”` : "a little photo game"}.`)),
+    pv.quest ? h("div", { class: "card center" }, h("div", { class: "kicker" }, "Today's quest"), h("div", { class: "quest" }, pv.quest.text),
+      h("div", { class: "muted" }, [`Open until ${close}`, pv.posted.length ? `${pv.posted.slice(0, 3).join(", ")}${pv.posted.length > 3 ? ` and ${pv.posted.length - 3} more` : ""} already found ${pv.posted.length === 1 ? "it" : "theirs"}` : "Nobody has found it yet. Be first!"].join(" · ")))
+      : h("div", { class: "card center" }, h("div", { class: "kicker" }, pv.anytime ? "Play any time" : "Next quest"), h("div", { class: "display", style: "font-size:24px" }, pv.anytime ? `${pv.questCount} quests, start whenever you like` : pv.next ? `Opens every day at ${pv.next.opens}` : "Starts when the game master is ready")),
+    h("div", { class: "card" }, h("h2", {}, "How it works"),
+      step(1, "One quick photo a day", "Find the thing, snap it, and a funny judge scores it. About 30 seconds."),
+      step(2, "See what everyone found", "Once you post, you see the others' photos, comment on them and vote for a favourite."),
+      step(3, "No app, no sign-up", "It runs right here in your browser. Nothing to install, and no spam.")),
+    h("div", { class: "card" },
+      others.length ? h("div", { class: "muted" }, `Playing: ${others.slice(0, 6).join(", ")}${pv.playerCount - (invited ? 1 : 0) > 6 ? ` and ${pv.playerCount - 6 - (invited ? 1 : 0)} more` : ""}`) : null,
+      invited ? null : [h("label", { class: "f", for: "wname" }, "What should we call you?"), nameInput],
+      h("button", { class: "hot wide big", style: "margin-top:14px", onclick: play }, pv.quest ? "Play today's quest" : "Join the game"),
+      h("button", { class: "soft small", style: "margin-top:10px", onclick: () => { S.showEntry = true; S.entryMode = "login"; qs.delete("claim"); render(true); } }, "Already playing? Log in"))];
+}
+
 function claimView() {
   const c = S.claimInfo;
   if (!c) {
@@ -417,6 +483,29 @@ function restingCard() {
   return card;
 }
 
+function commentsBlock(questId, e) {
+  const k = `${questId}:${e.playerId}`, inputId = `cm-${questId}-${e.playerId}`.replace(/[^a-zA-Z0-9_-]/g, "");
+  const drafts = (S.commentDrafts = S.commentDrafts || {});
+  const send = async () => {
+    const text = (drafts[k] || "").trim();
+    if (!text) return;
+    try {
+      await api("/comment", { questId, targetId: e.playerId, text });
+      drafts[k] = ""; buzz(15);
+      await refresh(true);
+      const el = document.getElementById(inputId); if (el) el.focus();
+    } catch (err) { toast(err.message); }
+  };
+  const del = async (id) => { try { await api("/comment/delete", { id }); await refresh(true); } catch (err) { toast(err.message); } };
+  return h("div", { style: "margin-top:8px" },
+    (e.comments || []).map((c) => h("div", { style: "display:flex;gap:8px;align-items:baseline;padding:4px 0;font-size:15px" },
+      h("span", { style: "flex:1" }, h("b", {}, c.name + " "), c.text),
+      c.canDelete ? h("button", { class: "soft small", style: "min-height:28px;padding:2px 8px;font-size:13px", "aria-label": "Delete comment", onclick: () => del(c.id) }, "Delete") : null)),
+    h("div", { class: "row", style: "margin-top:6px" },
+      h("input", { type: "text", id: inputId, maxlength: 200, placeholder: e.playerId === S.view.me.id ? "Reply to comments…" : `Say something to ${e.name}…`, value: drafts[k] || "", oninput: (ev) => (drafts[k] = ev.target.value), onkeydown: (ev) => ev.key === "Enter" && send() }),
+      h("button", { class: "small", style: "flex:0 0 auto", onclick: send }, "Send")));
+}
+
 function feedView(title) {
   const v = S.view;
   if (!v.feed || !v.feed.length) return [];
@@ -428,10 +517,11 @@ function feedView(title) {
       const mine = e.playerId === v.me.id, voted = v.myVotes[q.questId] === e.playerId;
       card.append(h("div", { class: "entry" },
         e.photo ? h("img", { class: "thumb", src: e.photo, alt: `${e.name}'s photo`, loading: "lazy" }) : h("div", { class: "thumb muted", style: "display:grid;place-items:center" }, "Photo kept private"),
-        h("div", { class: "who" }, h("b", {}, e.name + (mine ? " (you)" : "")), h("span", {}, e.votes ? h("span", { class: "chip", style: "margin-right:6px" }, `${e.votes} ♥`) : null, h("span", { class: "chip " + e.verdict }, `${e.verdict === "yes" ? "Match" : e.verdict === "partial" ? "Close" : "Miss"} · ${e.points}`))),
+        h("div", { class: "who" }, h("b", {}, e.name + (mine ? " (you)" : "")), h("span", {}, e.comments && e.comments.length ? h("span", { class: "chip", style: "margin-right:6px" }, `${e.comments.length} 💬`) : null, e.votes ? h("span", { class: "chip", style: "margin-right:6px" }, `${e.votes} ♥`) : null, h("span", { class: "chip " + e.verdict }, `${e.verdict === "yes" ? "Match" : e.verdict === "partial" ? "Close" : "Miss"} · ${e.points}`))),
         e.caption ? h("div", { class: "muted" }, `“${e.caption}”`) : null,
         h("div", { class: "say" }, h("b", {}, narrator() + ": "), e.comment),
-        mine ? null : h("button", { class: "small " + (voted ? "voted" : "soft"), onclick: () => act("/vote", { questId: q.questId, targetId: voted ? null : e.playerId }) }, voted ? "Your favourite ♥" : "Favourite")));
+        mine ? null : h("button", { class: "small " + (voted ? "voted" : "soft"), onclick: () => act("/vote", { questId: q.questId, targetId: voted ? null : e.playerId }) }, voted ? "Your favourite ♥" : "Favourite"),
+        commentsBlock(q.questId, e)));
     }
     if (notYet.length && v.round.status === "live") card.append(h("p", { class: "muted", style: "margin:14px 0 0" }, `Still to post: ${notYet.join(", ")}`));
     return card;
@@ -470,7 +560,7 @@ function waitingView() {
 }
 function inviteCard() {
   return h("div", { class: "card center" }, h("div", { class: "muted" }, "Game code"), h("div", { class: "code" }, S.code),
-    h("button", { class: "soft wide", style: "margin-top:10px", onclick: async () => { try { track("share", {}); if (navigator.share && isPhone) await navigator.share({ title: "Play Peekapoo with me", url: link() }); else { await navigator.clipboard.writeText(link()); toast("Link copied"); } } catch (_) {} } }, "Invite someone"));
+    h("button", { class: "soft wide", style: "margin-top:10px", onclick: async () => { try { track("share", {}); const msg = inviteMessage("", link()); if (navigator.share && isPhone) await navigator.share({ title: "Peekapoo", text: msg }); else { await navigator.clipboard.writeText(msg); toast("Invite message copied. Paste it into a text or chat."); } } catch (_) {} } }, "Invite someone"));
 }
 function revealView() {
   const v = S.view, r = v.round;
@@ -560,12 +650,12 @@ function insightsView() {
   const max = Math.max(1, ...d.days.map((x) => x.joinedSoFar));
   out.push(h("div", { class: "card" }, h("h2", {}, "Players who answered, by day"), h("div", { class: "bars", style: "margin-top:10px" }, d.days.length ? d.days.map((x) =>
     h("div", { class: "barrow" }, h("span", {}, new Date(x.day + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" })), h("div", { class: "track" }, h("i", { style: `width:${(100 * x.answered) / max}%` })), h("span", {}, `${x.answered} of ${x.joinedSoFar}`))) : h("p", { class: "muted" }, "No days yet."))));
-  const f = d.funnel, fmax = Math.max(1, f.opened);
+  const f = d.funnel, fmax = Math.max(1, f.opened, f.sawWelcome || 0, f.joined || 0);
   out.push(h("div", { class: "card" }, h("h2", {}, "Where players drop off"), h("p", { class: "muted", style: "margin:4px 0 10px" }, "Everyone who ever did each step."),
-    h("div", { class: "bars" }, [["Opened", f.opened], ["Saw a quest", f.viewedQuest], ["Took a photo", f.pickedPhoto], ["Posted", f.answered], ["Looked at others", f.viewedFeed], ["Voted", f.voted]].map(([l, n]) =>
+    h("div", { class: "bars" }, [["Saw the welcome", f.sawWelcome || 0], ["Joined", f.joined || 0], ["Opened", f.opened], ["Saw a quest", f.viewedQuest], ["Took a photo", f.pickedPhoto], ["Posted", f.answered], ["Looked at others", f.viewedFeed], ["Commented", f.commented || 0], ["Voted", f.voted]].map(([l, n]) =>
       h("div", { class: "barrow", style: "grid-template-columns:120px minmax(0,1fr) 40px" }, h("span", {}, l), h("div", { class: "track" }, h("i", { style: `width:${(100 * n) / fmax}%` })), h("span", {}, n))))));
-  out.push(h("div", { class: "card" }, h("h2", {}, "Each day"), h("div", { class: "scroll", style: "margin-top:8px" }, h("table", {}, h("thead", {}, h("tr", {}, ["Day", "Opened", "Answered", "Came back", "Votes", "Retakes", "Fun / meh", "From texts"].map((x) => h("th", {}, x)))),
-    h("tbody", {}, d.days.map((x) => h("tr", {}, h("td", {}, x.day.slice(5)), h("td", {}, x.opened), h("td", {}, `${x.answered} (${pct(x.answerRate)})`), h("td", {}, pct(x.cameBackNextDay)), h("td", {}, x.votes), h("td", {}, x.retakes), h("td", {}, `${x.fun} / ${x.meh}`), h("td", {}, x.fromNotification))))))));
+  out.push(h("div", { class: "card" }, h("h2", {}, "Each day"), h("div", { class: "scroll", style: "margin-top:8px" }, h("table", {}, h("thead", {}, h("tr", {}, ["Day", "Opened", "Answered", "Came back", "Votes", "Comments", "Retakes", "Fun / meh", "From texts"].map((x) => h("th", {}, x)))),
+    h("tbody", {}, d.days.map((x) => h("tr", {}, h("td", {}, x.day.slice(5)), h("td", {}, x.opened), h("td", {}, `${x.answered} (${pct(x.answerRate)})`), h("td", {}, pct(x.cameBackNextDay)), h("td", {}, x.votes), h("td", {}, x.comments || 0), h("td", {}, x.retakes), h("td", {}, `${x.fun} / ${x.meh}`), h("td", {}, x.fromNotification))))))));
   out.push(h("div", { class: "card" }, h("h2", {}, "Players"), h("div", { class: "scroll", style: "margin-top:8px" }, h("table", {}, h("thead", {}, h("tr", {}, ["Name", "Days played", "Answers", "Votes", "Last seen", "Texts"].map((x) => h("th", {}, x)))),
     h("tbody", {}, d.perPlayer.map((x) => h("tr", {}, h("td", {}, x.name), h("td", {}, x.daysPlayed), h("td", {}, x.answers), h("td", {}, x.votes), h("td", {}, new Date(x.lastSeen).toLocaleDateString([], { month: "short", day: "numeric" })), h("td", {}, x.hasPhone ? "yes" : ""))))))));
   out.push(h("div", { class: "card" }, h("h2", {}, "Quests"), h("p", { class: "muted", style: "margin:4px 0 8px" }, "Which quests got people playing and voting."), h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Quest", "When", "Answered", "Votes", "Fun / meh"].map((x) => h("th", {}, x)))),
@@ -633,18 +723,24 @@ function verifyBox(playerId, who, phone) {
       h("button", { class: "soft small", style: "flex:0 0 auto", onclick: again }, "Send a new code")));
 }
 /** Hands an invite link over: the share sheet on phones, the clipboard elsewhere. The link also stays on screen. */
+/** A message that reads like it's from the game master, because it is: what it is, how long it takes, today's quest. */
+function inviteMessage(name, url) {
+  const q = S.view && S.view.round && S.view.round.status === "live" && (S.view.round.quests || [])[0];
+  return `Hey${name ? " " + name : ""}! I set up a little photo game for us: one quick photo a day, about 30 seconds, and a funny judge scores it.${q ? ` Today's is "${q.text}".` : ""} Try it, no app needed: ${url}`;
+}
 async function shareInvite(inv) {
-  const text = inv.reset ? `Here's a link to choose a new Peekapoo PIN: ${inv.link}` : `Join our Peekapoo game! Open this and pick a PIN: ${inv.link}`;
+  const text = inv.reset ? `Here's your link to choose a new Peekapoo PIN: ${inv.link}` : inviteMessage(inv.name, inv.link);
   try { if (isPhone && navigator.share) { await navigator.share({ title: "Peekapoo", text }); return; } } catch (_) { return; }
-  try { await navigator.clipboard.writeText(inv.link); toast(`Link for ${inv.name} copied. Paste it into a text or email.`); }
+  try { await navigator.clipboard.writeText(text); toast(`Message for ${inv.name} copied. Paste it into a text or chat.`); }
   catch (_) { toast(`Link for ${inv.name} is below. Press Copy.`); }
   setTimeout(() => { const el = document.getElementById("invite-box"); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 50);
 }
 function inviteBox(inv) {
   return h("div", { class: "say", id: "invite-box", style: "margin-top:10px;width:100%" }, h("b", {}, inv.reset ? `PIN reset link for ${inv.name}: ` : `Invite link for ${inv.name}: `),
     inv.reset ? "opening it lets them choose a new PIN." : "opening it lets them choose a PIN and join.", h("span", { class: "muted" }, " Making a new link cancels this one."),
-    h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" }, h("input", { type: "text", readonly: true, value: inv.link, onfocus: (e) => e.target.select() }),
-      h("button", { class: "small", style: "flex:0 0 auto", onclick: () => copyText(inv.link, "Link copied") }, "Copy"),
+    h("textarea", { readonly: true, rows: 3, style: "margin-top:8px", onfocus: (e) => e.target.select() }, inv.reset ? inv.link : inviteMessage(inv.name, inv.link)),
+    h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" },
+      h("button", { class: "small", style: "flex:0 0 auto", onclick: () => copyText(inv.reset ? inv.link : inviteMessage(inv.name, inv.link), "Copied") }, inv.reset ? "Copy link" : "Copy message"),
       isPhone && navigator.share ? h("button", { class: "soft small", style: "flex:0 0 auto", onclick: () => shareInvite(inv) }, "Share") : null,
       h("button", { class: "soft small", style: "flex:0 0 auto", onclick: () => { S.lastInvite = null; render(true); } }, "Done")));
 }
@@ -795,9 +891,9 @@ function render(force) {
   if (!force && a && app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { S.heldRender = true; return; }
   S.heldRender = false;
   renderNav();
-  const view = qs.get("claim") && S.code ? claimView()
+  const view = qs.get("claim") && S.code ? welcomeView()
     : S.route === "games" && S.account ? gamesView()
-    : !S.token ? (S.account ? (S.code ? joinAsView() : gamesView()) : entryView())
+    : !S.token ? (S.account ? (S.code ? joinAsView() : gamesView()) : S.code && !S.showEntry ? welcomeView() : entryView())
     : !S.view ? [h("div", { class: "card center muted", style: "margin-top:40px" }, "Loading the game…")]
     : S.route === "gm" ? gmView() : S.route === "scores" ? scoresView() : S.route === "me" ? meView() : S.route === "insights" ? insightsView() : playView();
   const y = scrollY;

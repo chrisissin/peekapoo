@@ -13,7 +13,8 @@ The playable game: a public page anyone can open with a link, no accounts.
 
 - **Players** join with a game code, a name and a PIN. They stay logged in on that device until they log out (Me tab), and can log in anywhere else with the code, name and PIN. Eight wrong PINs lock a player out for 15 minutes.
 - **Daily game** (Game master tab): one random quest a day, a thing, a quality or a wild card, avoiding recent prompts. It opens at the start time, and reveals and closes itself at the end time. Nothing to do by hand.
-- **Seeing others**: once you post your answer you see everyone's photos for that quest, can vote for a favourite, and see the live leaderboard. Before posting, others' photos stay on the server.
+- **Seeing others**: once you post your answer you see everyone's photos for that quest, can comment on them, vote for a favourite, and see the live leaderboard. Before posting, others' photos stay on the server.
+- **New players** open a link and land on a welcome page (what the game is, who's playing, today's quest), play straight away, and pick a PIN after their first photo. The invite button writes a personal message from the game master.
 - **Reminders**: when the daily quest opens, it posts to Slack, texts players who added a number under Me, or both. The game master picks.
 - **Insights** (game master): daily answer rate, how many come back the next day, time to answer, drop-off from opening to voting, a one-tap "was this fun?" after each answer, per-player and per-quest tables, and a CSV of every event.
 - **Players** (game master): edit anyone's name or mobile number, remove a player, or add someone yourself. A player you add gets an invite link to choose their PIN; their daily text carries that link until they join. "PIN reset link" lets someone who forgot their PIN choose a new one.

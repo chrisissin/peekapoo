@@ -129,6 +129,18 @@ export interface Run {
   playerId: string;
   startedAt: number;
 }
+/** A comment on one player's answer to one quest. */
+export interface Comment {
+  id: string;
+  roundId: string;
+  questId: string;
+  /** Whose answer it's on. */
+  targetId: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  at: number;
+}
 export interface Vote {
   roundId: string;
   playerId: string;
@@ -143,6 +155,7 @@ export interface GroupData {
   answers: Answer[];
   runs: Run[];
   votes: Vote[];
+  comments: Comment[];
 }
 
 export class GameError extends Error {
@@ -317,6 +330,8 @@ export function botVerdict(botId: string, q: Quest): Verdict {
 const BOT_NAMES = ["Pixel", "Biscuit", "Noodle", "Pip", "Mochi", "Sprout", "Ziggy", "Juniper"];
 export const botName = (n: number) => `${BOT_NAMES[n % BOT_NAMES.length]} (test)`;
 const BOT_LINES = ["A bold interpretation.", "The judge squints, then nods.", "Found in record time.", "Exactly what was asked, more or less.", "That counts, and it's a little bit charming."];
+const BOT_REPLIES = ["Ha, love it!", "How did you find that so fast?", "Okay, that's a good one.", "The lighting! 10/10", "I was going to use that too."];
+export const botReply = (botId: string, seed: string) => BOT_REPLIES[Math.floor(unit(`${botId}:${seed}:reply`) * BOT_REPLIES.length)] as string;
 export const botComment = (botId: string, q: Quest) => BOT_LINES[Math.floor(unit(`${botId}:${q.id}:c`) * BOT_LINES.length)] as string;
 
 const COLORS = ["#ffcd3c", "#ff4f6d", "#5ec3a1", "#7b6cf6", "#ff9f43", "#4fb3e8"];
@@ -379,7 +394,7 @@ export function hhmm(minute: number): string {
 
 /** Event names the page may report. Everything else comes from the server itself. */
 export const CLIENT_EVENTS = ["open", "view_quest", "photo_picked", "view_feed", "view_scores", "share", "feedback"] as const;
-export type EventType = (typeof CLIENT_EVENTS)[number] | "join" | "login" | "answer" | "retake" | "vote" | "run_start" | "round_start" | "round_end" | "notify";
+export type EventType = (typeof CLIENT_EVENTS)[number] | "join" | "login" | "answer" | "retake" | "vote" | "run_start" | "round_start" | "round_end" | "notify" | "welcome" | "comment";
 
 export interface GameEvent {
   t: number;
@@ -412,6 +427,7 @@ export interface DayStats {
   medianMinutesToAnswer: number | null;
   retakes: number;
   votes: number;
+  comments: number;
   viewedFeed: number;
   fun: number;
   meh: number;
@@ -449,6 +465,7 @@ export function insights(events: GameEvent[], players: Player[], days = 14) {
       medianMinutesToAnswer: median(firstAnswers.map((e) => e.props["minutesFromOpen"] as number)),
       retakes: es.filter((e) => e.type === "retake" || (e.type === "answer" && (e.props["attempt"] as number) > 1)).length,
       votes: es.filter((e) => e.type === "vote").length,
+      comments: es.filter((e) => e.type === "comment").length,
       viewedFeed: uniq(es, "view_feed").size,
       fun: es.filter((e) => e.type === "feedback" && e.props["fun"] === true).length,
       meh: es.filter((e) => e.type === "feedback" && e.props["fun"] === false).length,
@@ -458,12 +475,15 @@ export function insights(events: GameEvent[], players: Player[], days = 14) {
   });
   const all = events.filter(human);
   const funnel = {
+    sawWelcome: all.filter((e) => e.type === "welcome").length,
+    joined: all.filter((e) => e.type === "join").length,
     opened: uniq(all, "open").size,
     viewedQuest: uniq(all, "view_quest").size,
     pickedPhoto: uniq(all, "photo_picked").size,
     answered: uniq(all, "answer").size,
     viewedFeed: uniq(all, "view_feed").size,
     voted: uniq(all, "vote").size,
+    commented: uniq(all, "comment").size,
   };
   return { days: stats, funnel, totalEvents: events.length };
 }

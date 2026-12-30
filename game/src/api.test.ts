@@ -388,5 +388,59 @@ describe("hosted game", () => {
     await state(gm.code, gm.token);
     expect((await store.load(gm.code))!.players[0]!.phone).toBe("+17783213124");
   });
+
+  it("lets a newcomer see what the game is and play before picking a PIN", async () => {
+    const { api, call, state } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    await call("/answer", { code: gm.code, token: ya.token, questId: "q0", image: JPEG });
+    const added = await call("/players/add", { code: gm.code, token: gm.token, name: "Ray" });
+    const claim = new URL("http://x" + added.link.replace(/^[^/]*\/\/[^/]*/, "")).searchParams.get("claim")!;
+
+    // The welcome page: who's in, today's quest, who already found it. No photos.
+    const pv = (await api.handle({ method: "GET", path: "/api/preview", query: { code: gm.code, claim }, body: {} })).json as any;
+    expect(pv).toMatchObject({ gm: "Chris", invitedName: "Ray", inviteJoined: false, playerCount: 3, quest: { text: "A mug" }, posted: ["Ya Ting"] });
+    expect(JSON.stringify(pv)).not.toContain("photo");
+
+    // One tap from the invite: playing, no PIN yet.
+    const ray = await call("/claim", { code: gm.code, claim });
+    expect((await state(gm.code, ray.token)).me).toMatchObject({ name: "Ray", hasPin: false });
+    await call("/answer", { code: gm.code, token: ray.token, questId: "q0", image: JPEG });
+    // Then a PIN keeps the points on any device.
+    await call("/pin", { code: gm.code, token: ray.token, pin: "2468" });
+    expect((await call("/login", { code: gm.code, name: "Ray", pin: "2468" })).token).toBe(ray.token);
+
+    // An open game link works the same way with just a name.
+    const bo = await call("/join", { code: gm.code, name: "Bo" });
+    expect((await state(gm.code, bo.token)).me.hasPin).toBe(false);
+    await expect(call("/login", { code: gm.code, name: "Bo", pin: "1111" })).rejects.toThrow("no PIN yet");
+  });
+
+  it("lets players comment on each other's photos once they've posted", async () => {
+    const { call, state, advance } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    const bo = await call("/join", { code: gm.code, name: "Bo" });
+    await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    await call("/answer", { code: gm.code, token: gm.token, questId: "q0", image: JPEG });
+    await expect(call("/comment", { code: gm.code, token: ya.token, questId: "q0", targetId: gm.playerId, text: "nice" })).rejects.toThrow("Post your own answer first");
+    await call("/answer", { code: gm.code, token: ya.token, questId: "q0", image: JPEG });
+    await call("/comment", { code: gm.code, token: ya.token, questId: "q0", targetId: gm.playerId, text: "  Is that  your\nmug?! " });
+    await expect(call("/comment", { code: gm.code, token: ya.token, questId: "q0", targetId: gm.playerId, text: "again" })).rejects.toThrow("Slow down");
+    advance(1);
+    await call("/comment", { code: gm.code, token: gm.token, questId: "q0", targetId: gm.playerId, text: "It is!" });
+    let s = await state(gm.code, gm.token);
+    const mine = s.feed[0].entries.find((e: any) => e.name === "Chris");
+    expect(mine.comments.map((c: any) => [c.name, c.text])).toEqual([["Ya Ting", "Is that your mug?!"], ["Chris", "It is!"]]);
+    // Bo hasn't posted, so he sees no feed and can't comment.
+    expect((await state(gm.code, bo.token)).feed).toEqual([]);
+    // Only the author or the game master can delete.
+    const yaComment = mine.comments[0].id;
+    await expect(call("/comment/delete", { code: gm.code, token: bo.token, id: yaComment })).rejects.toThrow("only delete your own");
+    await call("/comment/delete", { code: gm.code, token: gm.token, id: yaComment });
+    s = await state(gm.code, ya.token);
+    expect(s.feed[0].entries.find((e: any) => e.name === "Chris").comments.map((c: any) => c.text)).toEqual(["It is!"]);
+  });
 });
 
