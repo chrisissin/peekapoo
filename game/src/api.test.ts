@@ -358,5 +358,35 @@ describe("hosted game", () => {
     sandbox.on = false;
     expect((await call("/players/add", { code: gm.code, token: gm.token, name: "Bo", phone: "+16045550133" })).verify).toBe("not_needed");
   });
+
+  it("removes test players and everything they did, leaving real players alone", async () => {
+    const { call, state, advance, store } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    await call("/bots", { code: gm.code, token: gm.token, count: 2 });
+    await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    await call("/answer", { code: gm.code, token: gm.token, questId: "q0", image: JPEG });
+    advance(10);
+    let s = await state(gm.code, gm.token);
+    const bot = s.leaderboard.find((r: any) => r.name.includes("(test)"));
+    await call("/vote", { code: gm.code, token: gm.token, questId: "q0", targetId: bot.playerId });
+    expect((await state(gm.code, gm.token)).leaderboard).toHaveLength(3);
+    expect((await call("/bots/remove", { code: gm.code, token: gm.token })).removed).toBe(2);
+    s = await state(gm.code, gm.token);
+    expect(s.players.map((p: any) => p.name)).toEqual(["Chris"]);
+    expect(s.leaderboard.map((r: any) => r.name)).toEqual(["Chris"]);
+    expect(s.feed[0].entries.map((e: any) => e.name)).toEqual(["Chris"]);
+    expect(Object.keys((await store.load(gm.code))!.votes[0]!.picks)).toEqual([]);
+  });
+
+  it("reads a +778 number as North American and repairs ones saved wrongly before", async () => {
+    const { call, state, store } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    await call("/me", { code: gm.code, token: gm.token, phone: "+7783213124" });
+    expect((await store.load(gm.code))!.players[0]!.phone).toBe("+17783213124");
+    const p = (await store.load(gm.code))!.players[0]!;
+    await store.putPlayer(gm.code, { ...p, phone: "+7783213124" }); // as an older version saved it
+    await state(gm.code, gm.token);
+    expect((await store.load(gm.code))!.players[0]!.phone).toBe("+17783213124");
+  });
 });
 

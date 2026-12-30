@@ -57,7 +57,8 @@ function pinMatches(pin: string, stored: string): boolean {
 function cleanPhone(raw: unknown): string | null {
   const s = str(raw).replace(/[\s().-]/g, "");
   if (!s) return null;
-  const e164 = s.startsWith("+") ? s : /^\d{10}$/.test(s) ? "+1" + s : /^1\d{10}$/.test(s) ? "+" + s : s;
+  // "+778…" with ten digits is a North American number missing its 1 (no country uses a 9-digit +7 number).
+  const e164 = /^\+[2-9]\d{9}$/.test(s) ? "+1" + s.slice(1) : s.startsWith("+") ? s : /^\d{10}$/.test(s) ? "+1" + s : /^1\d{10}$/.test(s) ? "+" + s : s;
   if (!/^\+[1-9]\d{7,14}$/.test(e164)) throw new GameError("Enter a phone number with its country code, like +1 604 555 0100");
   return e164;
 }
@@ -120,6 +121,7 @@ export class Api {
       case "/leave": return { status: 200, json: await this.leave(code, token) };
       case "/bots": return { status: 200, json: await this.addBots(code, token, body["count"]) };
       case "/remove-players": return { status: 200, json: await this.removePlayers(code, token) };
+      case "/bots/remove": return { status: 200, json: await this.removeBots(code, token) };
       default: return { status: 404, json: { error: "Not found" } };
     }
   }
@@ -340,6 +342,22 @@ export class Api {
     this.gm(g, token);
     for (const p of g.players) if (p.id !== g.meta.gmId) await this.d.store.delPlayer(code, p.id);
     return { ok: true };
+  }
+
+  /** Test players and everything they did go away, so leaderboards and scores show only real people. */
+  async removeBots(code: string, token: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const bots = g.players.filter((p) => p.bot);
+    for (const b of bots) await this.d.store.purgePlayer(code, g, b.id);
+    // Votes real players cast for test players no longer count either.
+    const botIds = new Set(bots.map((b) => b.id));
+    for (const v of g.votes) {
+      if (botIds.has(v.playerId)) continue;
+      const picks = Object.fromEntries(Object.entries(v.picks).filter(([, target]) => !botIds.has(target)));
+      if (Object.keys(picks).length !== Object.keys(v.picks).length) await this.d.store.putVote(code, { ...v, picks });
+    }
+    return { ok: true, removed: bots.length };
   }
 
   async addBots(code: string, token: string, rawCount: unknown) {
@@ -933,6 +951,15 @@ export class Api {
   async state(code: string, token: string) {
     let g = await this.load(code);
     const me = this.me(g, token);
+    // Repair numbers saved as "+778…" (a North American number missing its 1) by earlier versions.
+    let repaired = false;
+    for (const p of g.players) {
+      if (p.phone && /^\+[2-9]\d{9}$/.test(p.phone)) {
+        await this.d.store.putPlayer(code, { ...p, phone: "+1" + p.phone.slice(1), phoneVerified: false });
+        repaired = true;
+      }
+    }
+    if (repaired) g = await this.load(code);
     if (g.meta.daily?.enabled || currentRound(g)?.id.startsWith("d")) {
       await this.tickGroup(code); // keeps daily games moving even if the scheduler is late
       g = await this.load(code);
@@ -978,7 +1005,7 @@ export class Api {
       history,
       daily: { enabled: daily.enabled, startMinute: daily.startMinute, endMinute: daily.endMinute, timezone: daily.timezone },
       setup: isGm ? g.meta.setup : undefined,
-      gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, phoneStatus: this.phoneStatus(p, sandbox), joined: !!p.pinHash, invited: !!p.claim, finished: r && r.status === "live" ? this.finished(g, r, p.id) : false })) : undefined,
+      gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, phoneStatus: this.phoneStatus(p, sandbox), joined: !!p.pinHash, invited: !!p.claim, hasPin: !!p.pinHash, phoneLooksWrong: !!p.phone && !p.phone.startsWith("+1"), finished: r && r.status === "live" ? this.finished(g, r, p.id) : false })) : undefined,
       gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length, lastRemindAt: g.meta.lastRemindAt ?? null, smsSandbox: sandbox } : undefined,
       maxAttempts: MAX_ATTEMPTS,
     };

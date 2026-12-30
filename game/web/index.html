@@ -687,7 +687,7 @@ function playersCard() {
     }
     return h("div", { class: "entry", style: "display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" },
       h("div", { style: "flex:1 1 260px" }, h("b", {}, p.name + (p.isGm ? " (you, game master)" : "")),
-        h("div", { class: "muted" }, `${p.joined ? "Joined" : "Invited, hasn't joined yet"} · ${p.phone ? "texts to " + p.phone + (p.phoneStatus === "needs_code" ? " (not verified yet)" : "") : "no number"}${live && p.finished ? " · finished this game" : ""}`),
+        h("div", { class: "muted" }, `${p.invited ? "Invited, hasn't joined yet" : p.hasPin ? "Joined" : p.isGm ? "No PIN yet (set one under Me)" : "Joined, no PIN yet"} · ${p.phone ? "texts to " + p.phone + (p.phoneStatus === "needs_code" ? " (not verified yet)" : "") + (p.phoneLooksWrong ? " (not a +1 number: check it)" : "") : "no number"}${live && p.finished ? " · finished this game" : ""}`),
         S.verifyPlayer === p.id || (p.isGm && p.phoneStatus === "needs_code") ? verifyBox(p.isGm ? "" : p.id, p.isGm ? "you" : p.name, p.phone) : null,
         S.lastInvite && S.lastInvite.id === p.id ? inviteBox(S.lastInvite) : null),
       h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" },
@@ -708,6 +708,7 @@ function playersCard() {
     h("h2", { style: "margin-top:20px" }, "Test players"),
     h("p", { class: "muted", style: "margin:4px 0 8px" }, bots.length ? `${bots.map((b) => b.name).join(", ")} answer each quest at a random moment and vote, so you can see a full game on your own.` : "Test players join, answer each quest at a random moment and vote, so you can see a full game on your own."),
     h("div", { class: "row" }, h("button", { class: "soft small", onclick: () => act("/bots", { count: 2 }, "Two test players joined") }, "Add 2 test players"),
+      bots.length ? h("button", { class: "soft small", onclick: () => ask("Remove the test players?", "They leave every leaderboard and score, and votes for them are dropped. Real players aren't touched.", "Remove test players", () => act("/bots/remove", {}, "Test players removed")) }, "Remove test players") : null,
       v.players.length > 1 ? h("button", { class: "soft small", onclick: () => ask("Remove everyone else?", "Everyone but you leaves this game, test players too. Past scores stay.", "Remove", () => act("/remove-players", {}, "Removed")) }, "Remove everyone else") : null));
 }
 function setupView() {

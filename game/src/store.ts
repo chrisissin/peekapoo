@@ -80,6 +80,13 @@ export class GroupStore {
     return (await this.kv.list("DAILY")).map((i) => i.sk);
   }
   putVote = (code: string, v: Vote) => this.kv.put(pk(code), `V#${v.roundId}#${v.playerId}`, v);
+  /** Deletes everything a player left in a group: the player, their answers, runs and votes. */
+  async purgePlayer(code: string, g: GroupData, playerId: string) {
+    for (const a of g.answers.filter((x) => x.playerId === playerId)) await this.kv.del(pk(code), `A#${a.roundId}#${a.playerId}#${a.questId}`);
+    for (const r of g.runs.filter((x) => x.playerId === playerId)) await this.kv.del(pk(code), `U#${r.roundId}#${r.playerId}`);
+    for (const v of g.votes.filter((x) => x.playerId === playerId)) await this.kv.del(pk(code), `V#${v.roundId}#${v.playerId}`);
+    await this.kv.del(pk(code), `P#${playerId}`);
+  }
 }
 
 /** In-memory store for tests and local dev. With a file path it survives restarts of the dev server. */
