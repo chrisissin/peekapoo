@@ -442,5 +442,19 @@ describe("hosted game", () => {
     s = await state(gm.code, ya.token);
     expect(s.feed[0].entries.find((e: any) => e.name === "Chris").comments.map((c: any) => c.text)).toEqual(["It is!"]);
   });
+
+  it("gives each player a link to paste: their own invite (kept stable), or the game link once they've joined", async () => {
+    const { call } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const nana = await call("/players/add", { code: gm.code, token: gm.token, name: "Nana", siteUrl: "https://x.net" });
+    const a = await call("/players/link", { code: gm.code, token: gm.token, playerId: nana.playerId, siteUrl: "https://x.net" });
+    const b = await call("/players/link", { code: gm.code, token: gm.token, playerId: nana.playerId, siteUrl: "https://x.net" });
+    expect(a).toMatchObject({ kind: "invite", link: nana.link });
+    expect(b.link).toBe(a.link); // pressing it again doesn't cancel a link you already sent
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    expect(await call("/players/link", { code: gm.code, token: gm.token, playerId: ya.playerId, siteUrl: "https://x.net" })).toEqual({ kind: "game", link: `https://x.net/?g=${gm.code}&src=invite` });
+    const bo = await call("/join", { code: gm.code, name: "Bo" }); // joined without a PIN
+    expect((await call("/players/link", { code: gm.code, token: gm.token, playerId: bo.playerId, siteUrl: "https://x.net" })).kind).toBe("invite");
+  });
 });
 

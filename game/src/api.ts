@@ -104,6 +104,7 @@ export class Api {
       case "/players/update": return { status: 200, json: await this.updatePlayer(code, token, str(body["playerId"]), body) };
       case "/players/remove": return { status: 200, json: await this.removePlayer(code, token, str(body["playerId"])) };
       case "/players/invite": return { status: 200, json: await this.reinvite(code, token, str(body["playerId"]), str(body["siteUrl"])) };
+      case "/players/link": return { status: 200, json: await this.playerLink(code, token, str(body["playerId"]), str(body["siteUrl"])) };
       case "/login": return { status: 200, json: await this.login(code, body["name"], body["pin"]) };
       case "/pin": return { status: 200, json: await this.setPin(code, token, body["pin"]) };
       case "/me": return { status: 200, json: await this.setMe(code, token, body["phone"]) };
@@ -505,6 +506,23 @@ export class Api {
     const a = p.accountId ? await this.d.store.account(p.accountId) : null;
     if (a) await this.d.store.putAccount({ ...a, games: a.games.filter((c) => c !== code) });
     return { ok: true };
+  }
+
+  /**
+   * The link to send a player. Someone invited keeps the same personal link (so one already sent still works);
+   * someone who joined without a PIN gets a personal link back in; everyone else gets the game's link.
+   */
+  async playerLink(code: string, token: string, playerId: string, siteUrl: string) {
+    const g = await this.load(code);
+    this.gm(g, token);
+    const p = this.player(g, playerId);
+    if (p.claim) return { link: this.inviteLink(g, p, siteUrl), kind: "invite" };
+    if (!p.pinHash) {
+      const next = { ...p, claim: id(12) };
+      await this.d.store.putPlayer(code, next);
+      return { link: this.inviteLink(g, next, siteUrl), kind: "invite" };
+    }
+    return { link: `${siteUrl || g.meta.siteUrl || ""}/?g=${code}&src=invite`, kind: "game" };
   }
 
   /** A fresh invite link, which also lets a player who forgot their PIN choose a new one. */

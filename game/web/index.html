@@ -724,23 +724,26 @@ function verifyBox(playerId, who, phone) {
 }
 /** Hands an invite link over: the share sheet on phones, the clipboard elsewhere. The link also stays on screen. */
 /** A message that reads like it's from the game master, because it is: what it is, how long it takes, today's quest. */
-function inviteMessage(name, url) {
+function inviteMessage(name, url, joined) {
   const q = S.view && S.view.round && S.view.round.status === "live" && (S.view.round.quests || [])[0];
+  if (joined) return `Hey${name ? " " + name : ""}! ${q ? `Today's Peekapoo quest is "${q.text}".` : "Peekapoo is on."} Come play: ${url}`;
   return `Hey${name ? " " + name : ""}! I set up a little photo game for us: one quick photo a day, about 30 seconds, and a funny judge scores it.${q ? ` Today's is "${q.text}".` : ""} Try it, no app needed: ${url}`;
 }
 async function shareInvite(inv) {
-  const text = inv.reset ? `Here's your link to choose a new Peekapoo PIN: ${inv.link}` : inviteMessage(inv.name, inv.link);
+  const text = inv.reset ? `Here's your link to choose a new Peekapoo PIN: ${inv.link}` : inviteMessage(inv.name, inv.link, inv.joined);
   try { if (isPhone && navigator.share) { await navigator.share({ title: "Peekapoo", text }); return; } } catch (_) { return; }
   try { await navigator.clipboard.writeText(text); toast(`Message for ${inv.name} copied. Paste it into a text or chat.`); }
   catch (_) { toast(`Link for ${inv.name} is below. Press Copy.`); }
   setTimeout(() => { const el = document.getElementById("invite-box"); if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }, 50);
 }
 function inviteBox(inv) {
-  return h("div", { class: "say", id: "invite-box", style: "margin-top:10px;width:100%" }, h("b", {}, inv.reset ? `PIN reset link for ${inv.name}: ` : `Invite link for ${inv.name}: `),
-    inv.reset ? "opening it lets them choose a new PIN." : "opening it lets them choose a PIN and join.", h("span", { class: "muted" }, " Making a new link cancels this one."),
-    h("textarea", { readonly: true, rows: 3, style: "margin-top:8px", onfocus: (e) => e.target.select() }, inv.reset ? inv.link : inviteMessage(inv.name, inv.link)),
+  const msg = inv.reset ? `Here's your link to choose a new Peekapoo PIN: ${inv.link}` : inviteMessage(inv.name, inv.link, inv.joined);
+  return h("div", { class: "say", id: "invite-box", style: "margin-top:10px;width:100%" }, h("b", {}, inv.reset ? `PIN reset link for ${inv.name}: ` : inv.joined ? `Game link for ${inv.name}: ` : `Invite link for ${inv.name}: `),
+    inv.reset ? "opening it lets them choose a new PIN. It cancels any earlier reset link." : inv.joined ? "they're already in the game, so this just opens it." : "their own link, so they join with one tap. You can send it again any time.",
+    h("textarea", { readonly: true, rows: 3, style: "margin-top:8px", onfocus: (e) => e.target.select() }, msg),
     h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" },
-      h("button", { class: "small", style: "flex:0 0 auto", onclick: () => copyText(inv.reset ? inv.link : inviteMessage(inv.name, inv.link), "Copied") }, inv.reset ? "Copy link" : "Copy message"),
+      h("button", { class: "small", style: "flex:0 0 auto", onclick: () => copyText(msg, "Message copied") }, "Copy message"),
+      h("button", { class: "soft small", style: "flex:0 0 auto", onclick: () => copyText(inv.link, "Link copied") }, "Copy link only"),
       isPhone && navigator.share ? h("button", { class: "soft small", style: "flex:0 0 auto", onclick: () => shareInvite(inv) }, "Share") : null,
       h("button", { class: "soft small", style: "flex:0 0 auto", onclick: () => { S.lastInvite = null; render(true); } }, "Done")));
 }
@@ -758,9 +761,16 @@ function playersCard() {
     finally { done(); refresh(true); }
   };
   const invite = async (p) => {
+    const r = await act("/players/link", { playerId: p.id, siteUrl: location.origin });
+    if (!r) return;
+    S.lastInvite = { id: p.id, name: p.name, link: r.link, reset: false, joined: r.kind === "game" };
+    render(true);
+    shareInvite(S.lastInvite);
+  };
+  const resetPin = async (p) => {
     const r = await act("/players/invite", { playerId: p.id, siteUrl: location.origin });
     if (!r) return;
-    S.lastInvite = { id: p.id, name: p.name, link: r.link, reset: p.joined };
+    S.lastInvite = { id: p.id, name: p.name, link: r.link, reset: true };
     render(true);
     shareInvite(S.lastInvite);
   };
@@ -790,7 +800,8 @@ function playersCard() {
         p.phoneStatus === "needs_code" && !p.isGm && S.verifyPlayer !== p.id ? h("button", { class: "small", onclick: async () => { S.verifyPlayer = p.id; const r = await act("/phone/code", { playerId: p.id }); if (r && r.verify === "not_needed") { S.verifyPlayer = null; toast(`${p.name}'s number is already verified`); } } }, "Verify") : null,
         live && p.phone && p.phoneStatus !== "needs_code" ? h("button", { class: "small", onclick: () => textOne(p) }, "Text reminder") : null,
         h("button", { class: "soft small", onclick: () => { S.editPlayer = p.id; S.editForm = { name: p.name, phone: "" }; render(true); } }, "Edit"),
-        p.isGm ? null : h("button", { class: "soft small", onclick: () => invite(p) }, p.joined ? "PIN reset link" : "Invite link"),
+        p.isGm ? null : h("button", { class: "soft small", onclick: () => invite(p) }, "Invite link"),
+        p.isGm || !p.hasPin ? null : h("button", { class: "soft small", onclick: () => resetPin(p) }, "PIN reset link"),
         p.isGm ? null : h("button", { class: "soft small", onclick: () => ask(`Remove ${p.name}?`, "They leave this game. Their past scores stay on the Scores page.", "Remove", () => act("/players/remove", { playerId: p.id }, `${p.name} removed`)) }, "Remove")));
   };
   return h("div", { class: "card" }, h("h2", {}, `Players · ${list.length}`),
