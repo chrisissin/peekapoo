@@ -469,7 +469,8 @@ export class Api {
     const p: Player = { id: id(), name, token: id(18), joinedAt: this.now(), claim: id(12), ...(phone ? { phone } : {}) };
     await this.d.store.putPlayer(code, p);
     await this.ev(g, "join", p.id, null, { addedBy: "gm" });
-    return { ok: true, playerId: p.id, link: this.inviteLink(g, p, siteUrl), ...(phone ? await this.startVerification(code, p) : {}) };
+    const cur = currentRound(g);
+    return { ok: true, playerId: p.id, link: this.inviteLink(g, p, siteUrl), buzz: cur && cur.status === "live" ? this.buzz(g, cur, null) : [], ...(phone ? await this.startVerification(code, p) : {}) };
   }
 
   async updatePlayer(code: string, token: string, playerId: string, body: Record<string, unknown>) {
@@ -516,13 +517,16 @@ export class Api {
     const g = await this.load(code);
     this.gm(g, token);
     const p = this.player(g, playerId);
-    if (p.claim) return { link: this.inviteLink(g, p, siteUrl), kind: "invite" };
+    const r = currentRound(g);
+    const buzz = r && r.status === "live" ? this.buzz(g, r, p.id) : [];
+    const phone = p.phone ?? null; // game master only: the full number, so their own Messages app can text it
+    if (p.claim) return { link: this.inviteLink(g, p, siteUrl), kind: "invite", buzz, phone };
     if (!p.pinHash) {
       const next = { ...p, claim: id(12) };
       await this.d.store.putPlayer(code, next);
-      return { link: this.inviteLink(g, next, siteUrl), kind: "invite" };
+      return { link: this.inviteLink(g, next, siteUrl), kind: "invite", buzz, phone };
     }
-    return { link: `${siteUrl || g.meta.siteUrl || ""}/?g=${code}&src=invite`, kind: "game" };
+    return { link: `${siteUrl || g.meta.siteUrl || ""}/?g=${code}&src=invite`, kind: "game", buzz, phone };
   }
 
   /** A fresh invite link, which also lets a player who forgot their PIN choose a new one. */
@@ -714,7 +718,8 @@ export class Api {
     const closes = hhmm(localParts(Math.max(...r.quests.map((q) => q.closesAt)), tz).minute);
     const what = r.quests.length === 1 ? `today's quest is "${first.text}"` : `a new game is on: ${r.story.title ? `"${r.story.title}", ` : ""}${r.quests.length} quests`;
     const lead = how === "manual" ? "Reminder: " : "";
-    const msg = (src: string) => `Peekapoo: ${lead}${what}. Play before ${closes}: ${this.link(g, src)}`;
+    const hook = how === "manual" ? this.buzz(g, r, null).join(" ") : "";
+    const msg = (src: string) => `Peekapoo: ${lead}${what}.${hook ? " " + hook : ""} Play before ${closes}: ${this.link(g, src)}`;
     let sent = 0, failed = 0;
     const results: string[] = [];
     if (daily.slackWebhook) {
@@ -752,6 +757,41 @@ export class Api {
     return { sent, failed, results };
   }
 
+  /**
+   * One or two short lines about what's already happening in the game, picked for this person,
+   * so a message gives them a reason to open it. Never more than names, the judge's words and scores.
+   */
+  buzz(g: GroupData, r: Round, forId: string | null): string[] {
+    const humans = g.players.filter((p) => !p.bot || true); // test players count as activity in a test game
+    const answers = g.answers.filter((a) => a.roundId === r.id);
+    const posters = [...new Set(answers.map((a) => a.playerId))];
+    const nameOf = (id: string) => g.players.find((p) => p.id === id)?.name ?? answers.find((a) => a.playerId === id)?.playerName ?? "Someone";
+    const list = (names: string[]) => names.length <= 2 ? names.join(" and ") : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+    const me = forId ? g.players.find((p) => p.id === forId) : undefined;
+    const iPosted = !!forId && posters.includes(forId);
+    const lines: string[] = [];
+    if (me && iPosted) {
+      const on = g.comments.filter((c) => c.roundId === r.id && c.targetId === forId && c.authorId !== forId);
+      const votes = g.votes.filter((v) => v.roundId === r.id && v.playerId !== forId && Object.values(v.picks).includes(forId as string));
+      if (on.length) lines.push(`${list([...new Set(on.map((c) => nameOf(c.authorId)))])} commented on your photo.`);
+      if (votes.length) lines.push(`${list(votes.map((v) => nameOf(v.playerId)))} picked yours as a favourite.`);
+    } else {
+      const others = posters.filter((id) => id !== forId).map(nameOf);
+      const notYet = humans.filter((p) => !posters.includes(p.id)).length;
+      if (others.length) lines.push(`${list(others)} already found theirs${me && notYet === 1 ? ", you're the last one!" : "."}`);
+      const funny = [...answers].sort((a, b) => b.at - a.at).find((a) => a.playerId !== forId && a.comment && a.judge !== "none");
+      if (funny) lines.push(`The judge called ${nameOf(funny.playerId)}'s "${funny.comment.replace(/[.!]+$/, "").slice(0, 60)}".`);
+      const chat = g.comments.filter((c) => c.roundId === r.id).length;
+      if (chat >= 2 && lines.length < 2) lines.push(`${chat} comments flying already.`);
+    }
+    const board = leaderboard(g, r);
+    if (lines.length < 2 && board.length >= 2 && board[0]!.total > board[1]!.total) {
+      const lead = board[0]!;
+      lines.push(lead.playerId === forId ? `You're in the lead by ${lead.total - board[1]!.total} points.` : `${lead.name} leads by ${lead.total - board[1]!.total} points.`);
+    }
+    return lines.slice(0, 2);
+  }
+
   private finished(g: GroupData, r: Round, playerId: string) {
     return r.quests.every((q) => g.answers.some((a) => a.roundId === r.id && a.playerId === playerId && a.questId === q.id));
   }
@@ -763,9 +803,10 @@ export class Api {
     const closes = hhmm(localParts(Math.max(...r.quests.map((q) => q.closesAt)), this.tz(g)).minute);
     const what = r.quests.length === 1 ? `today's quest is "${first.text}"` : `a new game is on: ${r.story.title ? `"${r.story.title}", ` : ""}${r.quests.length} quests`;
     const lead = reminder ? `Hi ${p.name}, reminder: ` : "";
+    const hook = reminder ? this.buzz(g, r, p.id).join(" ") : "";
     const text = p.claim
-      ? `Peekapoo: ${lead}${what}. Join here and pick a PIN: ${this.inviteLink(g, p, "", "sms")} Reply STOP to opt out.`
-      : `Peekapoo: ${lead}${what}. Play before ${closes}: ${this.link(g, "sms")} Reply STOP to opt out.`;
+      ? `Peekapoo: ${lead}${what}.${hook ? " " + hook : ""} Join with one tap: ${this.inviteLink(g, p, "", "sms")} Reply STOP to opt out.`
+      : `Peekapoo: ${lead}${what}.${hook ? " " + hook : ""} Play before ${closes}: ${this.link(g, "sms")} Reply STOP to opt out.`;
     try {
       await this.d.notifier.sms(p.phone, text);
       return null;
@@ -1103,6 +1144,7 @@ export class Api {
       gmPlayers: isGm ? g.players.filter((p) => !p.bot).map((p) => ({ id: p.id, name: p.name, isGm: p.id === g.meta.gmId, phone: p.phone ? maskPhone(p.phone) : null, phoneStatus: this.phoneStatus(p, sandbox), joined: !!p.pinHash, invited: !!p.claim, hasPin: !!p.pinHash, phoneLooksWrong: !!p.phone && !p.phone.startsWith("+1"), finished: r && r.status === "live" ? this.finished(g, r, p.id) : false })) : undefined,
       gmDaily: isGm ? { ...daily, slackWebhook: daily.slackWebhook ? "set" : "", smsPlayers: g.players.filter((p) => p.phone && !p.bot).length, lastRemindAt: g.meta.lastRemindAt ?? null, smsSandbox: sandbox } : undefined,
       maxAttempts: MAX_ATTEMPTS,
+      buzz: r && r.status === "live" ? this.buzz(g, r, null) : [],
     };
   }
 }

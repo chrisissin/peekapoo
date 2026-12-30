@@ -170,6 +170,54 @@ export const BANK: Record<QuestType, string[]> = {
   wild: ["Something that makes you smile", "The most useful thing within reach", "Something that makes a noise", "Your view right now", "What you would take to a desert island", "Something that looks like a face", "Something small next to something big", "The oldest thing in the room"],
 };
 
+/**
+ * The daily game asks one light, slightly funny question of the day that a photo answers naturally,
+ * like "What's the most interesting thing within arm's reach of you right now?".
+ * They're judged as wild cards: any honest attempt counts.
+ */
+export const DAILY_QUESTIONS: string[] = [
+  "What's the most interesting thing within arm's reach of you right now? 📸",
+  "Show us your view right now, good or terrible. 🪟",
+  "What did you eat or drink last? Proof, please. 🥪",
+  "What's the oldest thing you can find without leaving the room? 🕰️",
+  "Your desk or table right now, no tidying allowed. 🧹",
+  "Find something that looks like it has a face. 👀",
+  "What's the most useless thing you own that you'd never throw out? 🗿",
+  "Something blue near you, the bluer the better. 🔵",
+  "What's in your pocket or bag right now? Pick the best one. 👜",
+  "Show us the comfiest spot you can find. 🛋️",
+  "What's your snack of choice today? 🍪",
+  "Would you rather take a photo of the sky or the floor right now? Pick one and show us. ☁️",
+  "Something that makes you smile every time you see it. 😊",
+  "Find the tiniest thing you can, next to something for scale. 🐜",
+  "What's on your fridge or wall right now? 🧲",
+  "The weirdest mug or cup in reach. ☕",
+  "Something that's older than you. 👴",
+  "Show us a plant, real or fake, we won't judge. 🌱",
+  "What would you grab first if you had to leave in 30 seconds? 🏃",
+  "Find something with your favourite colour in it. 🎨",
+  "Your shoes today, all the way down. 👟",
+  "What's the last thing you bought? 🛍️",
+  "Something that makes a satisfying sound. 🔔",
+  "The most chaotic drawer or shelf you can find. 🗃️",
+  "What's keeping you company today? Pets and plants count. 🐾",
+  "Something round that isn't a ball. ⭕",
+  "Show us something you made, fixed or built. 🔧",
+  "What's your current \"one more episode\" or \"one more chapter\"? 📚",
+  "Find a pattern: stripes, dots or zigzags. 🦓",
+  "What's the first thing you see when you look up? ⬆️",
+  "Something that would confuse a time traveller from 1900. 🚀",
+  "The best-looking thing in your kitchen. 🍳",
+  "Show us something soft. Very soft. ☁️",
+  "What's out the nearest window right now? 🌤️",
+  "Something you've had for more than ten years. 🎁",
+  "Find something shiny. ✨",
+  "What's your mood as an object? Show us and let the judge guess. 🎭",
+  "Something red hiding in plain sight. 🔴",
+  "The most dramatic button or switch near you. 🔴",
+  "Show us your favourite thing to hold while you think. 🖊️",
+];
+
 export function defaultSetup(): Setup {
   return {
     mode: "together",
@@ -204,7 +252,7 @@ export function parseSetup(raw: unknown): Setup {
   const list = Array.isArray(raw["quests"]) ? raw["quests"] : [];
   const quests: SetupQuest[] = list.slice(0, MAX_QUESTS).flatMap((q) => {
     if (!isRecord(q)) return [];
-    const text = clean(q["text"], 60);
+    const text = clean(q["text"], 120);
     if (!text) return [];
     const type: QuestType = q["type"] === "attribute" || q["type"] === "wild" ? q["type"] : "object";
     return [{ text, type, after: int(q["after"], 0, 1440, 0), open: int(q["open"], 1, 720, 10) }];
@@ -378,11 +426,9 @@ export const dailyRoundId = (date: string) => "d" + date.replace(/-/g, "");
 
 /** Today's single quest: a random kind, and a prompt not used in the group's recent games. */
 export function pickDailyQuest(code: string, date: string, recentTexts: Set<string>): { text: string; type: QuestType } {
-  const kinds: QuestType[] = ["object", "attribute", "wild"];
-  const type = kinds[Math.floor(unit(`${code}:${date}:kind`) * kinds.length)] as QuestType;
-  const fresh = BANK[type].filter((t) => !recentTexts.has(t));
-  const pool = fresh.length ? fresh : BANK[type];
-  return { type, text: pool[Math.floor(unit(`${code}:${date}:text`) * pool.length)] as string };
+  const fresh = DAILY_QUESTIONS.filter((t) => !recentTexts.has(t));
+  const pool = fresh.length ? fresh : DAILY_QUESTIONS;
+  return { type: "wild", text: pool[Math.floor(unit(`${code}:${date}:text`) * pool.length)] as string };
 }
 
 export function hhmm(minute: number): string {

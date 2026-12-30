@@ -452,9 +452,34 @@ describe("hosted game", () => {
     expect(a).toMatchObject({ kind: "invite", link: nana.link });
     expect(b.link).toBe(a.link); // pressing it again doesn't cancel a link you already sent
     const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
-    expect(await call("/players/link", { code: gm.code, token: gm.token, playerId: ya.playerId, siteUrl: "https://x.net" })).toEqual({ kind: "game", link: `https://x.net/?g=${gm.code}&src=invite` });
+    expect(await call("/players/link", { code: gm.code, token: gm.token, playerId: ya.playerId, siteUrl: "https://x.net" })).toMatchObject({ kind: "game", link: `https://x.net/?g=${gm.code}&src=invite` });
     const bo = await call("/join", { code: gm.code, name: "Bo" }); // joined without a PIN
     expect((await call("/players/link", { code: gm.code, token: gm.token, playerId: bo.playerId, siteUrl: "https://x.net" })).kind).toBe("invite");
   });
-});
 
+  it("puts what's already happening in the game into invites and reminders", async () => {
+    const { call, state, advance, notifier } = setup();
+    const gm = await call("/groups", { name: "Chris", pin: "1234" });
+    const ya = await call("/join", { code: gm.code, name: "Ya Ting", pin: "5678" });
+    const ray = await call("/players/add", { code: gm.code, token: gm.token, name: "Ray", phone: "+16045550111", siteUrl: "https://x.net" });
+    await call("/start", { code: gm.code, token: gm.token, setup: SETUP() });
+    // Nothing has happened yet, so there's nothing to say.
+    expect((await call("/players/link", { code: gm.code, token: gm.token, playerId: ray.playerId })).buzz).toEqual([]);
+    await call("/answer", { code: gm.code, token: gm.token, questId: "q0", image: JPEG });
+    await call("/answer", { code: gm.code, token: ya.token, questId: "q0", image: JPEG });
+    const forRay = (await call("/players/link", { code: gm.code, token: gm.token, playerId: ray.playerId })).buzz as string[];
+    expect(forRay[0]).toBe("Chris and Ya Ting already found theirs, you're the last one!");
+    expect(forRay[1]).toMatch(/^The judge called (Chris|Ya Ting)'s "/);
+    expect(forRay.length).toBe(2);
+    // Someone who already posted hears about reactions to their photo instead.
+    advance(1);
+    await call("/comment", { code: gm.code, token: ya.token, questId: "q0", targetId: gm.playerId, text: "lol" });
+    const s = await state(gm.code, gm.token);
+    expect(s.buzz.length).toBeGreaterThan(0);
+    // A reminder text carries the hook too.
+    notifier.sent.length = 0;
+    await call("/notify-player", { code: gm.code, token: gm.token, playerId: ray.playerId });
+    const text = notifier.sent.map((m) => m.text).join(" ");
+    expect(text).toContain("you're the last one!");
+  });
+});
